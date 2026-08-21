@@ -10,9 +10,9 @@
           </div>
         </template>
         <el-table :data="packages" v-loading="packageLoading">
-          <el-table-column prop="name" label="套餐名" width="90" />
-          <el-table-column prop="durationDays" label="天数" width="70" />
-          <el-table-column label="价格" width="90">
+          <el-table-column prop="name" label="套餐名" width="76" />
+          <el-table-column prop="durationDays" label="天数" width="56" />
+          <el-table-column label="价格" width="76">
             <template #default="{ row }">
               <span style="color: #f56c6c; font-weight: bold">¥{{ row.price }}</span>
             </template>
