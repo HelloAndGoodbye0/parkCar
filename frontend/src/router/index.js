@@ -47,7 +47,7 @@ const routes = [
         path: 'space/area',
         name: 'SpaceArea',
         component: () => import('@/views/space/area.vue'),
-        meta: { title: '区域管理', icon: 'Grid', adminOnly: true }
+        meta: { title: '停车场管理', icon: 'Grid', adminOnly: true }
       },
       {
         path: 'space/space',

@@ -8,8 +8,8 @@
       <el-form-item label="车牌">
         <el-input v-model="query.plateNo" placeholder="车牌号" clearable style="width: 180px" @keyup.enter="load" />
       </el-form-item>
-      <el-form-item label="区域">
-        <el-select v-model="query.areaId" placeholder="全部区域" clearable style="width: 160px">
+      <el-form-item label="停车场">
+        <el-select v-model="query.areaId" placeholder="全部停车场" clearable style="width: 160px">
           <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
       </el-form-item>
@@ -38,7 +38,7 @@
     <el-table :data="records" v-loading="loading">
       <el-table-column prop="plateNo" label="车牌" width="120" />
       <el-table-column prop="spaceNo" label="车位" width="90" />
-      <el-table-column prop="areaName" label="区域" width="100" />
+      <el-table-column prop="areaName" label="停车场" width="100" />
       <el-table-column prop="inTime" label="入场时间" />
       <el-table-column prop="outTime" label="出场时间" />
       <el-table-column label="时长" width="110">

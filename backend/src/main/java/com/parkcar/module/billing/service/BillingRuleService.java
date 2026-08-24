@@ -101,7 +101,7 @@ public class BillingRuleService {
         Long count = areaMapper.selectCount(new LambdaQueryWrapper<ParkingArea>()
                 .eq(ParkingArea::getBillingRuleId, id));
         if (count != null && count > 0) {
-            throw BizException.conflict("该规则已被区域绑定，请先在区域管理中解除绑定");
+            throw BizException.conflict("该规则已被停车场绑定，请先在停车场管理中解除绑定");
         }
         ruleMapper.deleteById(id);
         logService.save("收费管理", "删除规则", "删除收费规则[" + rule.getName() + "]");

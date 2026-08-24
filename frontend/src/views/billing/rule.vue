@@ -10,7 +10,7 @@
     <el-alert
       type="info"
       :closable="false"
-      title="规则可多条并存，各区域在「区域管理」中绑定收费规则；未绑定区域的车辆按「全局默认」规则计费。全局默认规则至多一条。"
+      title="规则可多条并存，各停车场在「停车场管理」中绑定收费规则；未绑定收费规则的车辆按「全局默认」规则计费。全局默认规则至多一条。"
       style="margin-bottom: 12px"
     />
 
@@ -198,7 +198,7 @@ const onSave = async () => {
 }
 
 const onSetDefault = (row) => {
-  ElMessageBox.confirm(`确定将规则「${row.name}」设为全局默认吗？未绑定具体规则的区域将按此规则计费。`, '提示', { type: 'warning' })
+  ElMessageBox.confirm(`确定将规则「${row.name}」设为全局默认吗？未绑定具体收费规则的停车场将按此规则计费。`, '提示', { type: 'warning' })
     .then(async () => {
       await setDefaultBillingRule(row.id)
       ElMessage.success('已设为全局默认')

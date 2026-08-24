@@ -103,7 +103,7 @@ public class ParkingService {
             if (target == null) {
                 throw BizException.conflict("车位不存在");
             }
-            areaScope.checkAreaAccess(target.getAreaId(), "无权在[" + areaName(target.getAreaId()) + "]区域入场");
+            areaScope.checkAreaAccess(target.getAreaId(), "无权在[" + areaName(target.getAreaId()) + "]停车场入场");
             occupySpace(allocatedSpaceId);
         }
 
@@ -196,7 +196,7 @@ public class ParkingService {
     public Map<String, Object> outPreview(String plateNo) {
         plateNo = normalizePlate(plateNo);
         ParkingRecord record = currentInRecord(plateNo);
-        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该区域的车辆");
+        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
         MembershipCard card = validCard(record.getPlateNo());
@@ -214,7 +214,7 @@ public class ParkingService {
         if (record == null) {
             throw BizException.conflict("未找到在场记录或该车辆正在结算中");
         }
-        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该区域的车辆");
+        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
         MembershipCard card = validCard(record.getPlateNo());
@@ -304,7 +304,7 @@ public class ParkingService {
         if (record == null || record.getStatus() != 0) {
             throw BizException.conflict("未找到在场记录");
         }
-        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该区域的车辆");
+        areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         ParkingRecord update = new ParkingRecord();
         update.setId(record.getId());
         update.setOutTime(LocalDateTime.now());
@@ -357,7 +357,7 @@ public class ParkingService {
             // 收费员：仅能在负责区域内自动分配
             if (areaId != null) {
                 if (!visible.contains(areaId)) {
-                    throw BizException.forbidden("无权在[" + areaName(areaId) + "]区域入场");
+                    throw BizException.forbidden("无权在[" + areaName(areaId) + "]停车场入场");
                 }
                 qw.eq(ParkingSpace::getAreaId, areaId);
             } else if (!visible.isEmpty()) {

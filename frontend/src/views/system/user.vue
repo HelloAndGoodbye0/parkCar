@@ -33,7 +33,7 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="负责区域" width="200">
+      <el-table-column label="负责停车场" width="200">
         <template #default="{ row }">
           <template v-if="row.areaIds && row.areaIds.length">
             <el-tag v-for="aid in row.areaIds" :key="aid" type="info" size="small" style="margin-right: 4px">
@@ -107,12 +107,12 @@
             </el-checkbox>
           </el-checkbox-group>
         </el-form-item>
-        <el-form-item label="负责区域">
-          <el-select v-model="form.areaIds" multiple clearable placeholder="请选择收费员负责的区域" style="width: 100%">
+        <el-form-item label="负责停车场">
+          <el-select v-model="form.areaIds" multiple clearable placeholder="请选择收费员负责的停车场" style="width: 100%">
             <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
           <div style="color: #909399; font-size: 12px; line-height: 1.6; width: 100%">
-            仅对收费员生效（按区域隔离数据），管理员不受区域限制
+            仅对收费员生效（按停车场隔离数据），管理员不受停车场限制
           </div>
         </el-form-item>
       </el-form>

@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -30,21 +29,23 @@ public class ReportController {
     @RequireRole("ADMIN")
     public Result<Map<String, Object>> revenue(@RequestParam(required = false) String startDate,
                                                @RequestParam(required = false) String endDate,
-                                               @RequestParam(required = false) String granularity) {
-        return Result.ok(reportService.revenue(startDate, endDate, granularity));
+                                               @RequestParam(required = false) String granularity,
+                                               @RequestParam(required = false) Long areaId) {
+        return Result.ok(reportService.revenue(startDate, endDate, granularity, areaId));
     }
 
     @GetMapping("/traffic")
     @RequireRole("ADMIN")
     public Result<Map<String, Object>> traffic(@RequestParam(required = false) String startDate,
-                                               @RequestParam(required = false) String endDate) {
-        return Result.ok(reportService.traffic(startDate, endDate));
+                                               @RequestParam(required = false) String endDate,
+                                               @RequestParam(required = false) Long areaId) {
+        return Result.ok(reportService.traffic(startDate, endDate, areaId));
     }
 
     @GetMapping("/occupancy")
     @RequireRole("ADMIN")
-    public Result<Map<String, Object>> occupancy() {
-        return Result.ok(reportService.occupancy());
+    public Result<Map<String, Object>> occupancy(@RequestParam(required = false) Long areaId) {
+        return Result.ok(reportService.occupancy(areaId));
     }
 
     @GetMapping("/revenue/export")
@@ -52,8 +53,9 @@ public class ReportController {
     public void export(@RequestParam(required = false) String startDate,
                        @RequestParam(required = false) String endDate,
                        @RequestParam(required = false) String granularity,
+                       @RequestParam(required = false) Long areaId,
                        HttpServletResponse response) throws IOException {
-        Map<String, Object> data = reportService.revenue(startDate, endDate, granularity);
+        Map<String, Object> data = reportService.revenue(startDate, endDate, granularity, areaId);
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition", "attachment; filename=revenue.csv");
         PrintWriter writer = response.getWriter();

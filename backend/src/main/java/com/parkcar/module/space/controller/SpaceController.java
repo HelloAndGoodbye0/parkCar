@@ -33,7 +33,7 @@ public class SpaceController {
 
     @Data
     public static class BatchCreateRequest {
-        @NotNull(message = "区域不能为空")
+        @NotNull(message = "停车场不能为空")
         private Long areaId;
         private List<String> spaceNos;
         private Integer type;

@@ -2,13 +2,13 @@
   <el-card shadow="never">
     <template #header>
       <div style="display: flex; justify-content: space-between; align-items: center">
-        <span class="card-title">停车区域</span>
-        <el-button type="primary" @click="openDialog()">新增区域</el-button>
+        <span class="card-title">停车场管理</span>
+        <el-button type="primary" @click="openDialog()">新增停车场</el-button>
       </div>
     </template>
 
     <el-table :data="areas" v-loading="loading">
-      <el-table-column prop="name" label="区域名" width="120" />
+      <el-table-column prop="name" label="停车场名" width="120" />
       <el-table-column prop="location" label="位置" />
       <el-table-column prop="spaceCount" label="车位数" width="90" />
       <el-table-column label="收费规则" min-width="140">
@@ -33,10 +33,10 @@
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑区域' : '新增区域'" width="460px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑停车场' : '新增停车场'" width="460px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
-        <el-form-item label="区域名" prop="name">
-          <el-input v-model="form.name" placeholder="如：A区" />
+        <el-form-item label="停车场名" prop="name">
+          <el-input v-model="form.name" placeholder="如：A停车场" />
         </el-form-item>
         <el-form-item label="位置">
           <el-input v-model="form.location" placeholder="如：地面一层东侧" />
@@ -80,7 +80,7 @@ const formRef = ref()
 const form = reactive({ id: null, name: '', location: '', spaceCount: 0, billingRuleId: null, sort: 0, status: 1 })
 
 const rules = {
-  name: [{ required: true, message: '请输入区域名', trigger: 'blur' }]
+  name: [{ required: true, message: '请输入停车场名', trigger: 'blur' }]
 }
 
 const ruleLabel = (r) => r.name
@@ -124,7 +124,7 @@ const onSave = async () => {
 }
 
 const onDelete = (row) => {
-  ElMessageBox.confirm(`确定删除区域「${row.name}」吗？`, '提示', { type: 'warning' })
+  ElMessageBox.confirm(`确定删除停车场「${row.name}」吗？`, '提示', { type: 'warning' })
     .then(async () => {
       await deleteArea(row.id)
       ElMessage.success('删除成功')

@@ -14,43 +14,62 @@ import java.util.Map;
 public interface ReportMapper {
 
     /**
-     * 按日/月/年营收汇总（已支付订单）
+     * 按日/月/年营收汇总（已支付订单），areaId 为空时统计全部区域
      */
-    @Select("SELECT DATE_FORMAT(create_time, '${fmt}') AS `date`, " +
+    @Select("<script>" +
+            "SELECT DATE_FORMAT(create_time, '${fmt}') AS `date`, " +
             "COUNT(*) AS orderCount, COALESCE(SUM(paid_amount), 0) AS amount " +
             "FROM billing_order " +
             "WHERE status = 1 AND deleted = 0 " +
-            "AND create_time >= #{start} AND create_time <= #{end} " +
-            "GROUP BY DATE_FORMAT(create_time, '${fmt}') ORDER BY `date`")
+            "AND create_time &gt;= #{start} AND create_time &lt;= #{end} " +
+            "<if test='areaId != null'> AND area_id = #{areaId} </if>" +
+            "GROUP BY DATE_FORMAT(create_time, '${fmt}') ORDER BY `date`" +
+            "</script>")
     List<Map<String, Object>> revenueByDate(@Param("start") String start,
                                             @Param("end") String end,
-                                            @Param("fmt") String fmt);
+                                            @Param("fmt") String fmt,
+                                            @Param("areaId") Long areaId);
 
     /**
-     * 按支付方式汇总
+     * 按支付方式汇总，areaId 为空时统计全部区域
      */
-    @Select("SELECT pay_type, COUNT(*) AS orderCount, COALESCE(SUM(paid_amount), 0) AS amount " +
+    @Select("<script>" +
+            "SELECT pay_type, COUNT(*) AS orderCount, COALESCE(SUM(paid_amount), 0) AS amount " +
             "FROM billing_order " +
             "WHERE status = 1 AND deleted = 0 " +
-            "AND create_time >= #{start} AND create_time <= #{end} " +
-            "GROUP BY pay_type")
+            "AND create_time &gt;= #{start} AND create_time &lt;= #{end} " +
+            "<if test='areaId != null'> AND area_id = #{areaId} </if>" +
+            "GROUP BY pay_type" +
+            "</script>")
     List<Map<String, Object>> revenueByPayType(@Param("start") String start,
-                                               @Param("end") String end);
+                                               @Param("end") String end,
+                                               @Param("areaId") Long areaId);
 
     /**
-     * 每日出入场车次
+     * 每日入场车次，areaId 为空时统计全部区域
      */
-    @Select("SELECT DATE(in_time) AS `date`, COUNT(*) AS count " +
+    @Select("<script>" +
+            "SELECT DATE(in_time) AS `date`, COUNT(*) AS count " +
             "FROM parking_record " +
-            "WHERE in_time >= #{start} AND in_time <= #{end} AND deleted = 0 " +
-            "GROUP BY DATE(in_time) ORDER BY `date`")
+            "WHERE in_time &gt;= #{start} AND in_time &lt;= #{end} AND deleted = 0 " +
+            "<if test='areaId != null'> AND area_id = #{areaId} </if>" +
+            "GROUP BY DATE(in_time) ORDER BY `date`" +
+            "</script>")
     List<Map<String, Object>> inTrafficByDate(@Param("start") String start,
-                                              @Param("end") String end);
+                                              @Param("end") String end,
+                                              @Param("areaId") Long areaId);
 
-    @Select("SELECT DATE(out_time) AS `date`, COUNT(*) AS count " +
+    /**
+     * 每日出场车次，areaId 为空时统计全部区域
+     */
+    @Select("<script>" +
+            "SELECT DATE(out_time) AS `date`, COUNT(*) AS count " +
             "FROM parking_record " +
-            "WHERE out_time >= #{start} AND out_time <= #{end} AND deleted = 0 " +
-            "GROUP BY DATE(out_time) ORDER BY `date`")
+            "WHERE out_time &gt;= #{start} AND out_time &lt;= #{end} AND deleted = 0 " +
+            "<if test='areaId != null'> AND area_id = #{areaId} </if>" +
+            "GROUP BY DATE(out_time) ORDER BY `date`" +
+            "</script>")
     List<Map<String, Object>> outTrafficByDate(@Param("start") String start,
-                                               @Param("end") String end);
+                                               @Param("end") String end,
+                                               @Param("areaId") Long areaId);
 }

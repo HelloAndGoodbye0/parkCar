@@ -32,11 +32,11 @@
         <el-card shadow="never">
           <template #header>
             <div class="card-header">
-              <span>各区域车位占用</span>
+              <span>各停车场车位占用</span>
             </div>
           </template>
           <el-table :data="overview.byArea || []" size="default">
-            <el-table-column prop="areaName" label="区域" />
+            <el-table-column prop="areaName" label="停车场" />
             <el-table-column prop="total" label="车位数" width="90" />
             <el-table-column prop="free" label="空闲" width="90" />
             <el-table-column prop="occupied" label="占用" width="90" />

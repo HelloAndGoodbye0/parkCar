@@ -14,7 +14,7 @@
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
           <span class="card-title">车位列表</span>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-select v-model="query.areaId" placeholder="全部区域" clearable style="width: 130px" @change="load">
+            <el-select v-model="query.areaId" placeholder="全部停车场" clearable style="width: 130px" @change="load">
               <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
             <el-select v-model="query.type" placeholder="全部类型" clearable style="width: 130px" @change="load">
@@ -37,7 +37,7 @@
 
       <el-table :data="records" v-loading="loading">
         <el-table-column prop="spaceNo" label="车位编号" width="110" />
-        <el-table-column prop="areaName" label="区域" width="100" />
+        <el-table-column prop="areaName" label="停车场" width="100" />
         <el-table-column label="类型" width="90">
           <template #default="{ row }">{{ typeText(row.type) }}</template>
         </el-table-column>
@@ -78,7 +78,7 @@
     <!-- 新增/编辑单个车位 -->
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑车位' : '新增车位'" width="460px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
-        <el-form-item label="区域" prop="areaId">
+        <el-form-item label="停车场" prop="areaId">
           <el-select v-model="form.areaId" style="width: 100%">
             <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
@@ -107,7 +107,7 @@
     <!-- 批量新增 -->
     <el-dialog v-model="batchVisible" title="批量新增车位" width="520px">
       <el-form label-width="80px">
-        <el-form-item label="区域">
+        <el-form-item label="停车场">
           <el-select v-model="batchForm.areaId" style="width: 100%">
             <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
@@ -163,7 +163,7 @@ const form = reactive({ id: null, areaId: null, spaceNo: '', type: 0, remark: ''
 const batchForm = reactive({ areaId: null, type: 0, nos: '' })
 
 const rules = {
-  areaId: [{ required: true, message: '请选择区域', trigger: 'change' }],
+  areaId: [{ required: true, message: '请选择停车场', trigger: 'change' }],
   spaceNo: [{ required: true, message: '请输入车位编号', trigger: 'blur' }]
 }
 
@@ -228,7 +228,7 @@ const openBatch = () => {
 
 const onBatchSave = async () => {
   if (!batchForm.areaId) {
-    ElMessage.warning('请选择区域')
+    ElMessage.warning('请选择停车场')
     return
   }
   const nos = batchForm.nos.split('\n').map((s) => s.trim()).filter(Boolean)

@@ -1,5 +1,6 @@
 package com.parkcar.module.report.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.parkcar.module.report.mapper.ReportMapper;
 import com.parkcar.module.space.entity.ParkingSpace;
 import com.parkcar.module.space.mapper.ParkingSpaceMapper;
@@ -23,9 +24,9 @@ public class ReportService {
     private final ParkingSpaceMapper spaceMapper;
 
     /**
-     * 营收统计
+     * 营收统计，areaId 为空时统计全部区域
      */
-    public Map<String, Object> revenue(String startDate, String endDate, String granularity) {
+    public Map<String, Object> revenue(String startDate, String endDate, String granularity, Long areaId) {
         String start = normalize(startDate, "2026-01-01 00:00:00");
         String end = normalizeEnd(endDate);
         String fmt = switch (granularity == null ? "day" : granularity) {
@@ -34,8 +35,8 @@ public class ReportService {
             default -> "%Y-%m-%d";
         };
 
-        List<Map<String, Object>> items = reportMapper.revenueByDate(start, end, fmt);
-        List<Map<String, Object>> payTypes = reportMapper.revenueByPayType(start, end);
+        List<Map<String, Object>> items = reportMapper.revenueByDate(start, end, fmt, areaId);
+        List<Map<String, Object>> payTypes = reportMapper.revenueByPayType(start, end, areaId);
 
         BigDecimal total = BigDecimal.ZERO;
         long orderCount = 0;
@@ -71,13 +72,13 @@ public class ReportService {
     }
 
     /**
-     * 车流统计
+     * 车流统计，areaId 为空时统计全部区域
      */
-    public Map<String, Object> traffic(String startDate, String endDate) {
+    public Map<String, Object> traffic(String startDate, String endDate, Long areaId) {
         String start = normalize(startDate, "2026-01-01 00:00:00");
         String end = normalizeEnd(endDate);
-        List<Map<String, Object>> inList = reportMapper.inTrafficByDate(start, end);
-        List<Map<String, Object>> outList = reportMapper.outTrafficByDate(start, end);
+        List<Map<String, Object>> inList = reportMapper.inTrafficByDate(start, end, areaId);
+        List<Map<String, Object>> outList = reportMapper.outTrafficByDate(start, end, areaId);
 
         Map<String, Object> inMap = new LinkedHashMap<>();
         Map<String, Object> outMap = new LinkedHashMap<>();
@@ -95,10 +96,11 @@ public class ReportService {
     }
 
     /**
-     * 车位利用率
+     * 车位利用率，areaId 为空时统计全部区域
      */
-    public Map<String, Object> occupancy() {
-        List<ParkingSpace> all = spaceMapper.selectList(null);
+    public Map<String, Object> occupancy(Long areaId) {
+        List<ParkingSpace> all = spaceMapper.selectList(new LambdaQueryWrapper<ParkingSpace>()
+                .eq(areaId != null, ParkingSpace::getAreaId, areaId));
         long total = all.size();
         long occupied = all.stream().filter(s -> s.getStatus() == 1).count();
         long free = all.stream().filter(s -> s.getStatus() == 0).count();

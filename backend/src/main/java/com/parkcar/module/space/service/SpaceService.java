@@ -75,7 +75,7 @@ public class SpaceService {
         area.setStatus(area.getStatus() == null ? 1 : area.getStatus());
         validateBillingRule(area.getBillingRuleId());
         areaMapper.insert(area);
-        logService.save("车位管理", "新增区域", "新增区域[" + area.getName() + "]");
+        logService.save("车位管理", "新增停车场", "新增停车场[" + area.getName() + "]");
     }
 
     @Transactional
@@ -94,7 +94,7 @@ public class SpaceService {
         update.setSort(area.getSort());
         update.setStatus(area.getStatus());
         areaMapper.updateById(update);
-        logService.save("车位管理", "修改区域", "修改区域[" + exist.getName() + "]");
+        logService.save("车位管理", "修改停车场", "修改停车场[" + exist.getName() + "]");
     }
 
     private void validateBillingRule(Long billingRuleId) {
@@ -115,7 +115,7 @@ public class SpaceService {
             throw BizException.conflict("该区域下还有车位，无法删除");
         }
         areaMapper.deleteById(id);
-        logService.save("车位管理", "删除区域", "删除区域[" + exist.getName() + "]");
+        logService.save("车位管理", "删除停车场", "删除停车场[" + exist.getName() + "]");
     }
 
     // ==================== 车位 ====================
@@ -236,7 +236,7 @@ public class SpaceService {
             spaceMapper.insert(s);
         }
         refreshAreaCount(areaId);
-        logService.save("车位管理", "批量新增车位", "区域[" + areaId + "]批量新增" + spaceNos.size() + "个车位");
+        logService.save("车位管理", "批量新增车位", "停车场[" + areaId + "]批量新增" + spaceNos.size() + "个车位");
     }
 
     @Transactional

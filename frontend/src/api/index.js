@@ -16,7 +16,7 @@ export const getRoles = () => request.get('/users/roles')
 // 操作日志
 export const getLogs = (params) => request.get('/logs', { params })
 
-// 区域
+// 停车场
 export const getAreas = () => request.get('/areas')
 export const createArea = (data) => request.post('/areas', data)
 export const updateArea = (id, data) => request.put(`/areas/${id}`, data)
@@ -70,4 +70,4 @@ export const deleteBlacklist = (id) => request.delete(`/blacklist/${id}`)
 // 报表
 export const getRevenueReport = (params) => request.get('/reports/revenue', { params })
 export const getTrafficReport = (params) => request.get('/reports/traffic', { params })
-export const getOccupancyReport = () => request.get('/reports/occupancy')
+export const getOccupancyReport = (params) => request.get('/reports/occupancy', { params })

@@ -22,6 +22,11 @@
                 <el-option label="按年" value="year" />
               </el-select>
             </el-form-item>
+            <el-form-item label="停车场">
+              <el-select v-model="revenueQuery.areaId" placeholder="全部" clearable style="width: 130px">
+                <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+              </el-select>
+            </el-form-item>
             <el-form-item>
               <el-button type="primary" @click="loadRevenue">查询</el-button>
             </el-form-item>
@@ -56,6 +61,11 @@
             <el-form-item label="结束">
               <el-date-picker v-model="trafficQuery.endDate" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
+            <el-form-item label="停车场">
+              <el-select v-model="trafficQuery.areaId" placeholder="全部" clearable style="width: 130px">
+                <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+              </el-select>
+            </el-form-item>
             <el-form-item>
               <el-button type="primary" @click="loadTraffic">查询</el-button>
             </el-form-item>
@@ -81,6 +91,11 @@
               </div>
             </template>
           </el-progress>
+          <div style="display: flex; justify-content: center; margin-top: 12px">
+            <el-select v-model="occupancyArea" placeholder="全部停车场" clearable style="width: 160px" @change="loadOccupancy">
+              <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+            </el-select>
+          </div>
           <div style="text-align: center; margin-top: 8px">
             总车位 {{ occupancy.total || 0 }}，占用 {{ occupancy.occupied || 0 }}，空闲 {{ occupancy.free || 0 }}
           </div>
@@ -93,15 +108,17 @@
 <script setup>
 defineOptions({ name: 'Report' })
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { getRevenueReport, getTrafficReport, getOccupancyReport } from '@/api'
+import { getAreas, getRevenueReport, getTrafficReport, getOccupancyReport } from '@/api'
 
 const revenue = ref({})
 const occupancy = ref({})
 const revenueChart = ref()
 const trafficChart = ref()
+const areas = ref([])
+const occupancyArea = ref('')
 
-const revenueQuery = reactive({ startDate: '', endDate: '', granularity: 'day' })
-const trafficQuery = reactive({ startDate: '', endDate: '' })
+const revenueQuery = reactive({ startDate: '', endDate: '', granularity: 'day', areaId: '' })
+const trafficQuery = reactive({ startDate: '', endDate: '', areaId: '' })
 
 const occupancyRateColor = computed(() => {
   const rate = Number(occupancy.value.occupancyRate || 0)
@@ -115,17 +132,23 @@ let revenueInstance = null
 let trafficInstance = null
 
 const loadRevenue = async () => {
-  revenue.value = await getRevenueReport(revenueQuery)
+  const params = { ...revenueQuery }
+  if (!params.areaId) delete params.areaId
+  revenue.value = await getRevenueReport(params)
   renderRevenue()
 }
 
 const loadTraffic = async () => {
-  const data = await getTrafficReport(trafficQuery)
+  const params = { ...trafficQuery }
+  if (!params.areaId) delete params.areaId
+  const data = await getTrafficReport(params)
   renderTraffic(data)
 }
 
 const loadOccupancy = async () => {
-  occupancy.value = await getOccupancyReport()
+  const params = {}
+  if (occupancyArea.value) params.areaId = occupancyArea.value
+  occupancy.value = await getOccupancyReport(params)
 }
 
 const renderRevenue = () => {
@@ -175,6 +198,7 @@ onMounted(async () => {
   // 动态引入 echarts 节省体积
   const mod = await import('echarts')
   echarts = mod.default || mod
+  areas.value = await getAreas()
   await Promise.all([loadRevenue(), loadTraffic(), loadOccupancy()])
   window.addEventListener('resize', handleResize)
 })
