@@ -4,6 +4,7 @@ import com.parkcar.common.PageResult;
 import com.parkcar.common.Result;
 import com.parkcar.module.parking.service.ParkingService;
 import com.parkcar.security.RequireRole;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -36,6 +37,7 @@ public class ParkingController {
         @NotBlank(message = "车牌号不能为空")
         private String plateNo;
         private Long spaceId;
+        @NotNull(message = "请选择停车场")
         private Long areaId;
         private String remark;
     }
@@ -63,7 +65,7 @@ public class ParkingController {
     /** 车辆入场 */
     @PostMapping("/in")
     @RequireRole({"ADMIN", "OPERATOR"})
-    public Result<Map<String, Object>> in(@RequestBody InRequest req) {
+    public Result<Map<String, Object>> in(@RequestBody @Valid InRequest req) {
         return Result.ok(parkingService.vehicleIn(req.getPlateNo(), req.getSpaceId(), req.getAreaId(), req.getRemark()));
     }
 

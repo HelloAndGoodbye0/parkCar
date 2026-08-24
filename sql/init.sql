@@ -245,6 +245,7 @@ CREATE TABLE membership_package (
 -- ============================================================
 CREATE TABLE membership_card (
     id           BIGINT        NOT NULL AUTO_INCREMENT,
+    area_id      BIGINT        DEFAULT NULL COMMENT '所属停车场(区域),NULL=全场通用(历史数据)',
     plate_no     VARCHAR(20)   NOT NULL COMMENT '绑定车牌',
     package_id   BIGINT        DEFAULT NULL COMMENT '套餐ID',
     owner_name   VARCHAR(50)   DEFAULT NULL COMMENT '车主姓名',
@@ -256,6 +257,7 @@ CREATE TABLE membership_card (
     update_time  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     deleted      TINYINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
+    KEY idx_area_id (area_id),
     KEY idx_plate_status (plate_no, status),
     KEY idx_end_time (end_time)
 ) ENGINE = InnoDB COMMENT = '月卡';

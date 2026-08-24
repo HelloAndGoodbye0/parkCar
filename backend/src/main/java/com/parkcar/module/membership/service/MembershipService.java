@@ -11,7 +11,10 @@ import com.parkcar.module.membership.entity.MembershipCard;
 import com.parkcar.module.membership.entity.MembershipPackage;
 import com.parkcar.module.membership.mapper.MembershipCardMapper;
 import com.parkcar.module.membership.mapper.MembershipPackageMapper;
+import com.parkcar.module.space.entity.ParkingArea;
+import com.parkcar.module.space.mapper.ParkingAreaMapper;
 import com.parkcar.module.user.service.OperationLogService;
+import com.parkcar.security.AreaScopeHelper;
 import com.parkcar.security.UserContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,6 +24,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +42,8 @@ public class MembershipService {
     private final MembershipCardMapper cardMapper;
     private final BillingOrderMapper orderMapper;
     private final OperationLogService logService;
+    private final ParkingAreaMapper areaMapper;
+    private final AreaScopeHelper areaScope;
 
     // ==================== 套餐 ====================
 
@@ -94,19 +100,31 @@ public class MembershipService {
 
     // ==================== 月卡 ====================
 
-    public PageResult<Map<String, Object>> cards(long page, long size, String plateNo, Integer status) {
+    public PageResult<Map<String, Object>> cards(long page, long size, String plateNo, Integer status, Long areaId) {
         LambdaQueryWrapper<MembershipCard> qw = new LambdaQueryWrapper<>();
+        List<Long> visible = areaScope.visibleAreaIds();
+        if (visible != null) {
+            if (visible.isEmpty() || (areaId != null && !visible.contains(areaId))) {
+                return PageResult.of(0, page, size, new ArrayList<>());
+            }
+            qw.in(areaId == null, MembershipCard::getAreaId, visible);
+        }
         qw.like(StringUtils.hasText(plateNo), MembershipCard::getPlateNo, plateNo);
         qw.eq(status != null, MembershipCard::getStatus, status);
+        qw.eq(areaId != null, MembershipCard::getAreaId, areaId);
         qw.orderByDesc(MembershipCard::getId);
         Page<MembershipCard> p = cardMapper.selectPage(new Page<>(page, size), qw);
 
         Map<Long, String> pkgNames = packageMapper.selectList(null).stream()
                 .collect(Collectors.toMap(MembershipPackage::getId, MembershipPackage::getName));
+        Map<Long, String> areaNames = areaMapper.selectList(null).stream()
+                .collect(Collectors.toMap(ParkingArea::getId, ParkingArea::getName));
 
         List<Map<String, Object>> records = p.getRecords().stream().map(c -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", c.getId());
+            m.put("areaId", c.getAreaId());
+            m.put("areaName", c.getAreaId() == null ? "全场通用" : areaNames.getOrDefault(c.getAreaId(), ""));
             m.put("plateNo", c.getPlateNo());
             m.put("packageId", c.getPackageId());
             m.put("packageName", c.getPackageId() == null ? "" : pkgNames.getOrDefault(c.getPackageId(), ""));
@@ -129,8 +147,11 @@ public class MembershipService {
         if (card == null) {
             return null;
         }
+        ParkingArea area = card.getAreaId() == null ? null : areaMapper.selectById(card.getAreaId());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", card.getId());
+        m.put("areaId", card.getAreaId());
+        m.put("areaName", card.getAreaId() == null ? "全场通用" : (area == null ? "" : area.getName()));
         m.put("plateNo", card.getPlateNo());
         m.put("ownerName", card.getOwnerName());
         m.put("startTime", card.getStartTime());
@@ -140,13 +161,24 @@ public class MembershipService {
     }
 
     @Transactional
-    public Map<String, Object> cardCreate(String plateNo, Long packageId, String ownerName, String ownerPhone) {
+    public Map<String, Object> cardCreate(String plateNo, Long packageId, String ownerName, String ownerPhone, Long areaId) {
         plateNo = plateNo.trim().toUpperCase();
         MembershipPackage pkg = packageMapper.selectById(packageId);
         if (pkg == null) {
             throw BizException.notFound("套餐不存在");
         }
         checkPackageAvailable(pkg);
+        // 校验并解析所属停车场(区域)
+        List<Long> visible = areaScope.visibleAreaIds();
+        if (visible != null) {
+            if (visible.isEmpty() || (areaId != null && !visible.contains(areaId))) {
+                throw BizException.forbidden("无权限为该停车场办理月卡");
+            }
+        }
+        ParkingArea area = areaId == null ? null : areaMapper.selectById(areaId);
+        if (areaId != null && area == null) {
+            throw BizException.notFound("所属停车场不存在");
+        }
         Long active = cardMapper.selectCount(new LambdaQueryWrapper<MembershipCard>()
                 .eq(MembershipCard::getPlateNo, plateNo)
                 .eq(MembershipCard::getStatus, 1));
@@ -157,6 +189,7 @@ public class MembershipService {
         LocalDateTime end = start.plusDays(pkg.getDurationDays());
 
         MembershipCard card = new MembershipCard();
+        card.setAreaId(areaId);
         card.setPlateNo(plateNo);
         card.setPackageId(packageId);
         card.setOwnerName(ownerName);
@@ -169,6 +202,7 @@ public class MembershipService {
         // 生成月卡订单
         BillingOrder order = new BillingOrder();
         order.setOrderNo(genOrderNo());
+        order.setAreaId(areaId);
         order.setPlateNo(plateNo);
         order.setAmount(pkg.getPrice());
         order.setDiscount(BigDecimal.ZERO);
@@ -177,13 +211,15 @@ public class MembershipService {
         order.setStatus(1);
         order.setOperatorId(UserContext.userId());
         order.setPayTime(LocalDateTime.now());
-        order.setRemark("办理月卡[" + pkg.getName() + "]");
+        order.setRemark("办理月卡[" + pkg.getName() + "]" + (area == null ? "" : "[" + area.getName() + "]"));
         orderMapper.insert(order);
 
         logService.save("会员月卡", "办理月卡", "车牌[" + plateNo + "]办理" + pkg.getName());
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("cardId", card.getId());
+        data.put("areaId", card.getAreaId());
+        data.put("areaName", area == null ? "全场通用" : area.getName());
         data.put("plateNo", plateNo);
         data.put("startTime", start);
         data.put("endTime", end);
@@ -216,6 +252,7 @@ public class MembershipService {
 
         BillingOrder order = new BillingOrder();
         order.setOrderNo(genOrderNo());
+        order.setAreaId(card.getAreaId());
         order.setPlateNo(card.getPlateNo());
         order.setAmount(pkg.getPrice());
         order.setDiscount(BigDecimal.ZERO);

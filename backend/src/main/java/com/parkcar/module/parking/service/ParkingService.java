@@ -85,10 +85,7 @@ public class ParkingService {
             throw BizException.conflict("车牌[" + plateNo + "]在黑名单中，禁止入场" + reason);
         }
 
-        // 3. 月卡判断
-        MembershipCard card = validCard(plateNo);
-
-        // 4. 分配车位
+        // 3. 分配车位
         Long allocatedSpaceId = spaceId;
         boolean autoSpace = false;
         if (allocatedSpaceId == null) {
@@ -103,12 +100,18 @@ public class ParkingService {
             if (target == null) {
                 throw BizException.conflict("车位不存在");
             }
+            if (!areaId.equals(target.getAreaId())) {
+                throw BizException.badRequest("所选车位不属于该停车场，请重新选择");
+            }
             areaScope.checkAreaAccess(target.getAreaId(), "无权在[" + areaName(target.getAreaId()) + "]停车场入场");
             occupySpace(allocatedSpaceId);
         }
 
-        // 5. 创建在场记录
+        // 4. 月卡判断（按实际入场区域：月卡仅在其所属停车场或全场通用卡有效）
         ParkingSpace space = spaceMapper.selectById(allocatedSpaceId);
+        MembershipCard card = validCard(plateNo, space.getAreaId());
+
+        // 5. 创建在场记录
         ParkingRecord record = new ParkingRecord();
         record.setPlateNo(plateNo);
         record.setSpaceId(allocatedSpaceId);
@@ -199,7 +202,7 @@ public class ParkingService {
         areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
-        MembershipCard card = validCard(record.getPlateNo());
+        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId());
         boolean memberFree = card != null;
         BillingDetail detail = billingService.calculateDetail(record.getInTime(), LocalDateTime.now(), rule, memberFree);
         Map<String, Object> data = toPreview(record, rule, memberFree, detail);
@@ -217,7 +220,7 @@ public class ParkingService {
         areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
-        MembershipCard card = validCard(record.getPlateNo());
+        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId());
         boolean memberFree = card != null;
         BigDecimal amount = memberFree ? BigDecimal.ZERO : billingService.calculate(record.getInTime(), rule, false);
         discount = discount == null ? BigDecimal.ZERO : discount;
@@ -225,7 +228,7 @@ public class ParkingService {
             throw BizException.badRequest("减免金额不合法");
         }
         BigDecimal payable = amount.subtract(discount);
-        Integer finalPayType = payType;
+        Integer finalPayType = payType == null ? 1 : payType; // 默认现金，避免空指针
         if (memberFree) {
             payable = BigDecimal.ZERO;
             discount = BigDecimal.ZERO;
@@ -341,11 +344,14 @@ public class ParkingService {
         return record;
     }
 
-    private MembershipCard validCard(String plateNo) {
+    private MembershipCard validCard(String plateNo, Long areaId) {
+        // 月卡仅在其所属停车场(areaId 匹配)或全场通用卡(areaId 为空)有效
         return cardMapper.selectOne(new LambdaQueryWrapper<MembershipCard>()
                 .eq(MembershipCard::getPlateNo, plateNo)
                 .eq(MembershipCard::getStatus, 1)
                 .ge(MembershipCard::getEndTime, LocalDateTime.now())
+                .and(areaId != null, w -> w.isNull(MembershipCard::getAreaId)
+                        .or().eq(MembershipCard::getAreaId, areaId))
                 .last("LIMIT 1"));
     }
 

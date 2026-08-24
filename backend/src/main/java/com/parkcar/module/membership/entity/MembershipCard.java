@@ -15,6 +15,8 @@ import java.time.LocalDateTime;
 @TableName("membership_card")
 public class MembershipCard extends BaseEntity {
 
+    /** 所属停车场(区域),NULL=全场通用(历史数据) */
+    private Long areaId;
     private String plateNo;
     private Long packageId;
     private String ownerName;

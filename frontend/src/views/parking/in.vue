@@ -15,25 +15,20 @@
               @keyup.enter="onSubmit"
             />
           </el-form-item>
-          <el-form-item label="停车场">
-            <el-select v-model="form.areaId" placeholder="不选则全场查找" clearable style="width: 100%">
+          <el-form-item label="停车场" prop="areaId">
+            <el-select v-model="form.areaId" placeholder="请选择停车场" style="width: 100%">
               <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
           </el-form-item>
           <el-form-item label="指定车位">
             <el-select
               v-model="form.spaceId"
-              placeholder="不选则自动分配空闲车位"
+              placeholder="自动分配空闲车位"
               clearable
               filterable
               style="width: 100%"
             >
-              <el-option
-                v-for="s in freeSpaces"
-                :key="s.id"
-                :label="`${s.spaceNo}（${areaName(s.areaId)}）`"
-                :value="s.id"
-              />
+              <el-option v-for="s in freeSpaces" :key="s.id" :label="s.spaceNo" :value="s.id" />
             </el-select>
           </el-form-item>
           <el-form-item label="备注">
@@ -123,12 +118,13 @@ const form = reactive({ plateNo: '', areaId: null, spaceId: null, remark: '' })
 const query = reactive({ page: 1, size: 10, plateNo: '' })
 
 const rules = {
-  plateNo: [{ required: true, message: '请输入车牌号', trigger: 'blur' }]
+  plateNo: [{ required: true, message: '请输入车牌号', trigger: 'blur' }],
+  areaId: [{ required: true, message: '请选择停车场', trigger: 'change' }]
 }
 
-const freeSpaces = computed(() => spaces.value.filter((s) => s.status === 0))
-
-const areaName = (id) => areas.value.find((a) => a.id === id)?.name || ''
+const freeSpaces = computed(() =>
+  spaces.value.filter((s) => s.status === 0 && (!form.areaId || s.areaId === form.areaId))
+)
 
 const formatDuration = (minutes) => {
   if (minutes == null) return '-'
@@ -150,6 +146,8 @@ const load = async () => {
 
 const loadAreas = async () => {
   areas.value = await getAreas()
+  // 只有一个停车场时默认选中
+  if (areas.value.length === 1) form.areaId = areas.value[0].id
 }
 
 const loadSpaces = async () => {

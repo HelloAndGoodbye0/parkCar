@@ -40,6 +40,8 @@ public class MembershipController {
         private Long packageId;
         private String ownerName;
         private String ownerPhone;
+        /** 所属停车场(区域)，为空时全场通用 */
+        private Long areaId;
     }
 
     @Data
@@ -78,8 +80,9 @@ public class MembershipController {
     public Result<PageResult<Map<String, Object>>> cards(@RequestParam(defaultValue = "1") long page,
                                                          @RequestParam(defaultValue = "10") long size,
                                                          @RequestParam(required = false) String plateNo,
-                                                         @RequestParam(required = false) Integer status) {
-        return Result.ok(membershipService.cards(page, size, plateNo, status));
+                                                         @RequestParam(required = false) Integer status,
+                                                         @RequestParam(required = false) Long areaId) {
+        return Result.ok(membershipService.cards(page, size, plateNo, status, areaId));
     }
 
     @GetMapping("/cards/plate/{plateNo}")
@@ -91,7 +94,7 @@ public class MembershipController {
     @RequireRole({"ADMIN", "OPERATOR"})
     public Result<Map<String, Object>> cardCreate(@RequestBody CardCreateRequest req) {
         return Result.ok(membershipService.cardCreate(
-                req.getPlateNo(), req.getPackageId(), req.getOwnerName(), req.getOwnerPhone()));
+                req.getPlateNo(), req.getPackageId(), req.getOwnerName(), req.getOwnerPhone(), req.getAreaId()));
     }
 
     @PostMapping("/cards/{id}/renew")

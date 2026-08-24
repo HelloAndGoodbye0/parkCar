@@ -59,6 +59,12 @@
               <el-option v-for="p in enabledPackages" :key="p.id" :label="`${p.name} ¥${p.price}`" :value="p.id" />
             </el-select>
           </el-form-item>
+          <el-form-item label="所属停车场">
+            <el-select v-model="cardForm.areaId" style="width: 100%" placeholder="选择停车场" clearable>
+              <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+            </el-select>
+            <div class="form-tip">月卡仅在该停车场有效；不选表示全场通用</div>
+          </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="cardSaving" @click="onCreateCard">
               {{ existingCard ? '续费月卡' : '办理月卡' }}
@@ -69,7 +75,7 @@
           v-if="existingCard"
           type="success"
           :closable="false"
-          :title="`该车现有有效月卡，到期时间：${existingCard.endTime}`"
+          :title="`该车现有有效月卡${existingCard.areaName ? '（' + existingCard.areaName + '）' : '（全场通用）'}，到期时间：${existingCard.endTime}`"
           style="margin-top: 8px"
         />
       </el-card>
@@ -82,12 +88,16 @@
           <div style="display: flex; justify-content: space-between; align-items: center">
             <span class="card-title">月卡列表</span>
             <div style="display: flex; gap: 8px">
+              <el-select v-model="cardQuery.areaId" placeholder="停车场" clearable style="width: 140px" @change="loadCards">
+                <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+              </el-select>
               <el-input v-model="cardQuery.plateNo" placeholder="按车牌查询" clearable style="width: 180px" @keyup.enter="loadCards" />
               <el-button type="primary" @click="loadCards">查询</el-button>
             </div>
           </div>
         </template>
         <el-table :data="cards" v-loading="cardLoading">
+          <el-table-column prop="areaName" label="停车场" width="110" />
           <el-table-column prop="plateNo" label="车牌" width="110" />
           <el-table-column prop="ownerName" label="车主" width="90" />
           <el-table-column prop="ownerPhone" label="电话" width="120" />
@@ -182,6 +192,9 @@
       <el-form-item label="车牌号">
         <el-input :model-value="renewRow?.plateNo" disabled />
       </el-form-item>
+      <el-form-item label="所属停车场">
+        <el-input :model-value="renewRow?.areaName || '全场通用'" disabled />
+      </el-form-item>
       <el-form-item label="当前到期">
         <el-input :model-value="renewRow?.endTime" disabled />
       </el-form-item>
@@ -210,12 +223,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import {
   getPackages, createPackage, updatePackage, deletePackage,
-  getCards, getCardByPlate, createCard, renewCard, cancelCard
+  getCards, getCardByPlate, createCard, renewCard, cancelCard,
+  getAreas
 } from '@/api'
 
 const userStore = useUserStore()
 const packages = ref([])
 const packageLoading = ref(false)
+const areas = ref([])
 
 // 套餐是否当前可办理（上架且在活动时间内）
 const parseTime = (s) => (s ? new Date(s.replace(/-/g, '/')).getTime() : null)
@@ -235,8 +250,8 @@ const cardSaving = ref(false)
 const packageVisible = ref(false)
 const existingCard = ref(null)
 
-const cardForm = reactive({ plateNo: '', ownerName: '', ownerPhone: '', packageId: null })
-const cardQuery = reactive({ page: 1, size: 10, plateNo: '' })
+const cardForm = reactive({ plateNo: '', ownerName: '', ownerPhone: '', packageId: null, areaId: null })
+const cardQuery = reactive({ page: 1, size: 10, plateNo: '', areaId: null })
 const pkgForm = reactive({ id: null, name: '', durationDays: 30, price: 300, status: 1, startTime: null, endTime: null })
 
 const loadPackages = async () => {
@@ -245,6 +260,14 @@ const loadPackages = async () => {
     packages.value = await getPackages({ all: true })
   } finally {
     packageLoading.value = false
+  }
+}
+
+const loadAreas = async () => {
+  areas.value = await getAreas()
+  // 收费员仅负责一个停车场时默认选中，减少操作
+  if (areas.value.length === 1 && !cardForm.areaId) {
+    cardForm.areaId = areas.value[0].id
   }
 }
 
@@ -283,13 +306,15 @@ const onCreateCard = async () => {
       plateNo: cardForm.plateNo,
       packageId: cardForm.packageId,
       ownerName: cardForm.ownerName,
-      ownerPhone: cardForm.ownerPhone
+      ownerPhone: cardForm.ownerPhone,
+      areaId: cardForm.areaId
     })
     ElMessage.success(`月卡办理成功，到期时间：${data.endTime}，金额 ¥${data.amount}`)
     cardForm.plateNo = ''
     cardForm.ownerName = ''
     cardForm.ownerPhone = ''
     cardForm.packageId = null
+    cardForm.areaId = areas.value.length === 1 ? areas.value[0].id : null
     existingCard.value = null
     loadCards()
   } finally {
@@ -382,6 +407,7 @@ const onDeletePackage = (row) => {
 
 onMounted(async () => {
   await loadPackages()
+  await loadAreas()
   await loadCards()
 })
 </script>
@@ -389,5 +415,10 @@ onMounted(async () => {
 <style scoped>
 .card-title {
   font-weight: 600;
+}
+.form-tip {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
 }
 </style>
