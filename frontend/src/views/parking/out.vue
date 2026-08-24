@@ -90,6 +90,9 @@
               <el-radio-button :value="3">支付宝</el-radio-button>
             </el-radio-group>
           </el-form-item>
+          <el-form-item label="备注">
+            <el-input v-model="remark" placeholder="选填" maxlength="200" />
+          </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="settleLoading" @click="onSettle">
               {{ preview.memberFree ? '月卡免费放行' : '确认收款并放行' }}
@@ -126,6 +129,8 @@ const plateNo = ref('')
 const preview = ref(null)
 const discount = ref(0)
 const payType = ref(1)
+const DEFAULT_REMARK = '正常出场'
+const remark = ref(DEFAULT_REMARK)
 const result = ref(null)
 const previewLoading = ref(false)
 const settleLoading = ref(false)
@@ -149,6 +154,7 @@ const onPreview = async () => {
   try {
     preview.value = await outPreview({ plateNo: plateNo.value.trim() })
     discount.value = 0
+    remark.value = DEFAULT_REMARK
     result.value = null
   } finally {
     previewLoading.value = false
@@ -164,7 +170,8 @@ const onSettle = async () => {
     result.value = await outSettle({
       recordId: preview.value.recordId,
       payType: preview.value.memberFree ? null : payType.value,
-      discount: discount.value
+      discount: discount.value,
+      remark: remark.value.trim() || null
     })
     ElMessage.success('出场结算成功')
     preview.value = null
@@ -177,6 +184,7 @@ const reset = () => {
   preview.value = null
   result.value = null
   discount.value = 0
+  remark.value = DEFAULT_REMARK
   plateNo.value = ''
 }
 
