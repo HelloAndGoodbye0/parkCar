@@ -10,7 +10,6 @@ import com.parkcar.module.billing.entity.BillingOrder;
 import com.parkcar.module.billing.entity.BillingRule;
 import com.parkcar.module.billing.entity.PaymentRecord;
 import com.parkcar.module.billing.mapper.BillingOrderMapper;
-import com.parkcar.module.billing.mapper.BillingRuleMapper;
 import com.parkcar.module.billing.mapper.PaymentRecordMapper;
 import com.parkcar.module.billing.service.BillingService;
 import com.parkcar.module.blacklist.entity.Blacklist;
@@ -52,7 +51,6 @@ public class ParkingService {
     private final ParkingRecordMapper recordMapper;
     private final ParkingSpaceMapper spaceMapper;
     private final ParkingAreaMapper areaMapper;
-    private final BillingRuleMapper billingRuleMapper;
     private final BillingOrderMapper orderMapper;
     private final PaymentRecordMapper paymentRecordMapper;
     private final MembershipCardMapper cardMapper;

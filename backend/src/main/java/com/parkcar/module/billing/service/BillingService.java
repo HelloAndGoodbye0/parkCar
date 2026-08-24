@@ -5,7 +5,6 @@ import com.parkcar.common.BizException;
 import com.parkcar.module.billing.dto.BillingDetail;
 import com.parkcar.module.billing.entity.BillingRule;
 import com.parkcar.module.billing.mapper.BillingRuleMapper;
-import com.parkcar.module.parking.entity.ParkingRecord;
 import com.parkcar.module.space.entity.ParkingArea;
 import com.parkcar.module.space.mapper.ParkingAreaMapper;
 import lombok.RequiredArgsConstructor;
