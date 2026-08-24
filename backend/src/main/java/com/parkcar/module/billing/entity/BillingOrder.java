@@ -1,5 +1,6 @@
 package com.parkcar.module.billing.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.parkcar.common.BaseEntity;
 import lombok.Data;
@@ -20,6 +21,9 @@ public class BillingOrder extends BaseEntity {
     private Long recordId;
     /** 区域ID（出场结算时冗余，用于按区域过滤订单） */
     private Long areaId;
+    /** 区域名称（查询时冗余填充，非数据库字段） */
+    @TableField(exist = false)
+    private String areaName;
     private String plateNo;
     private BigDecimal amount;
     private BigDecimal discount;

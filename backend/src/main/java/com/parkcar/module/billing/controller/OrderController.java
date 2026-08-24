@@ -9,6 +9,8 @@ import com.parkcar.module.billing.entity.BillingOrder;
 import com.parkcar.module.billing.entity.PaymentRecord;
 import com.parkcar.module.billing.mapper.BillingOrderMapper;
 import com.parkcar.module.billing.mapper.PaymentRecordMapper;
+import com.parkcar.module.space.entity.ParkingArea;
+import com.parkcar.module.space.mapper.ParkingAreaMapper;
 import com.parkcar.security.AreaScopeHelper;
 import com.parkcar.security.UserContext;
 import lombok.RequiredArgsConstructor;
@@ -21,9 +23,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 订单与流水接口
@@ -35,6 +40,7 @@ public class OrderController {
 
     private final BillingOrderMapper orderMapper;
     private final PaymentRecordMapper paymentRecordMapper;
+    private final ParkingAreaMapper areaMapper;
     private final AreaScopeHelper areaScope;
 
     @GetMapping
@@ -60,6 +66,7 @@ public class OrderController {
         qw.le(endTime != null, BillingOrder::getCreateTime, endTime);
         qw.orderByDesc(BillingOrder::getId);
         Page<BillingOrder> p = orderMapper.selectPage(new Page<>(page, size), qw);
+        fillAreaNames(p.getRecords());
         return Result.ok(PageResult.of(p.getTotal(), page, size, p.getRecords()));
     }
 
@@ -79,11 +86,33 @@ public class OrderController {
                 throw BizException.forbidden("无权查看该订单");
             }
         }
+        fillAreaNames(Collections.singletonList(order));
         List<PaymentRecord> payments = paymentRecordMapper.selectList(new LambdaQueryWrapper<PaymentRecord>()
                 .eq(PaymentRecord::getOrderId, order.getId()));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("order", order);
         data.put("payments", payments);
         return Result.ok(data);
+    }
+
+    /** 批量填充订单所属区域名称 */
+    private void fillAreaNames(List<BillingOrder> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        Set<Long> areaIds = orders.stream()
+                .map(BillingOrder::getAreaId)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+        if (areaIds.isEmpty()) {
+            return;
+        }
+        Map<Long, String> nameMap = areaMapper.selectBatchIds(areaIds).stream()
+                .collect(Collectors.toMap(ParkingArea::getId, ParkingArea::getName));
+        for (BillingOrder order : orders) {
+            if (order.getAreaId() != null) {
+                order.setAreaName(nameMap.get(order.getAreaId()));
+            }
+        }
     }
 }

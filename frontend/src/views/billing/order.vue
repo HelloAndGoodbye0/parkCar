@@ -30,6 +30,9 @@
 
     <el-table :data="records" v-loading="loading">
       <el-table-column prop="orderNo" label="订单号" width="200" />
+      <el-table-column label="区域" width="110">
+        <template #default="{ row }">{{ row.areaName || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="plateNo" label="车牌" width="110" />
       <el-table-column label="应收" width="90">
         <template #default="{ row }">¥{{ Number(row.amount).toFixed(2) }}</template>
@@ -68,6 +71,7 @@
     <el-dialog v-model="detailVisible" title="订单详情" width="560px">
       <el-descriptions v-if="detail" :column="1" border size="small">
         <el-descriptions-item label="订单号">{{ detail.order.orderNo }}</el-descriptions-item>
+        <el-descriptions-item label="区域">{{ detail.order.areaName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="车牌">{{ detail.order.plateNo }}</el-descriptions-item>
         <el-descriptions-item label="应收金额">¥{{ Number(detail.order.amount).toFixed(2) }}</el-descriptions-item>
         <el-descriptions-item label="减免金额">¥{{ Number(detail.order.discount).toFixed(2) }}</el-descriptions-item>
