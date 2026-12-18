@@ -84,13 +84,13 @@ public class BillingService {
      */
     public BillingDetail calculateDetail(LocalDateTime inTime, LocalDateTime outTime, BillingRule rule, boolean freeFlag) {
         List<BillingDetail.Item> items = new ArrayList<>();
-        long totalMinutes = Math.max(0, Duration.between(inTime, outTime).toMinutes());
+        long totalSeconds = Duration.between(inTime, outTime).getSeconds();
         int freeMinutes = rule.getFreeMinutes() == null ? 0 : rule.getFreeMinutes();
 
         if (freeFlag) {
             // 月卡有效期内免费
             addItem(items, "FREE", null, "月卡有效期内免费", BigDecimal.ZERO);
-        } else if (totalMinutes <= freeMinutes) {
+        } else if (totalSeconds <= freeMinutes * 60L) {
             // 免费时长内
             addItem(items, "FREE", null, "免费时长内停车，不收费", BigDecimal.ZERO);
         } else if (rule.getRuleType() != null && rule.getRuleType() == 1) {
@@ -126,21 +126,21 @@ public class BillingService {
      */
     private void calcByTimeWithDailyCap(LocalDateTime inTime, LocalDateTime outTime, BillingRule rule,
                                         int freeMinutes, List<BillingDetail.Item> items) {
-        int remainingFree = freeMinutes;
+        long remainingFree = freeMinutes * 60L;
         LocalDateTime cursor = inTime;
         while (cursor.isBefore(outTime)) {
             LocalDateTime dayEnd = cursor.toLocalDate().plusDays(1).atStartOfDay();
             if (dayEnd.isAfter(outTime)) {
                 dayEnd = outTime;
             }
-            long segMinutes = Duration.between(cursor, dayEnd).toMinutes();
+            long segSeconds = Duration.between(cursor, dayEnd).getSeconds();
             if (remainingFree > 0) {
-                long take = Math.min(remainingFree, segMinutes);
-                segMinutes -= take;
-                remainingFree -= (int) take;
+                long take = Math.min(remainingFree, segSeconds);
+                segSeconds -= take;
+                remainingFree -= take;
             }
-            if (segMinutes > 0) {
-                addDayItem(rule, items, cursor, dayEnd, segMinutes);
+            if (segSeconds > 0) {
+                addDayItem(rule, items, cursor, dayEnd, segSeconds);
             }
             cursor = dayEnd;
         }
@@ -148,8 +148,8 @@ public class BillingService {
 
     /** 单日按时费用：首小时 + 之后每小时向上取整，套用每日封顶，并生成一条明细 */
     private void addDayItem(BillingRule rule, List<BillingDetail.Item> items,
-                            LocalDateTime start, LocalDateTime end, long minutes) {
-        long hours = (minutes + 59) / 60; // 向上取整
+                            LocalDateTime start, LocalDateTime end, long seconds) {
+        long hours = (seconds + 3599) / 3600; // 向上取整
         BigDecimal fee;
         if (hours <= 1) {
             fee = nvl(rule.getFirstHourFee());
@@ -162,7 +162,7 @@ public class BillingService {
         if (capped) {
             fee = maxDaily;
         }
-        String desc = formatMinutes(minutes);
+        String desc = formatMinutes((seconds + 59) / 60);
         if (capped) {
             desc += "（已达每日封顶 ¥" + maxDaily.stripTrailingZeros().toPlainString() + "）";
         }
@@ -191,7 +191,7 @@ public class BillingService {
             LocalDateTime finish = crossMidnight
                     ? LocalDateTime.of(day.plusDays(1), nightEnd)
                     : LocalDateTime.of(day, nightEnd);
-            if (overlapMinutes(inTime, outTime, begin, finish) > 0) {
+            if (overlapSeconds(inTime, outTime, begin, finish) > 0) {
                 nightCount++;
                 String period = TIME_FMT.format(nightStart) + "~" + TIME_FMT.format(nightEnd)
                         + "（" + day.format(DAY_FMT) + "）";
@@ -201,7 +201,7 @@ public class BillingService {
         }
 
         // 按自然日切分：每天剔除夜间分钟后，白天部分独立计费并封顶
-        int remainingFree = freeMinutes;
+        long remainingFree = freeMinutes * 60L;
         LocalDateTime cursor = inTime;
         while (cursor.isBefore(outTime)) {
             LocalDate dayStart = cursor.toLocalDate();
@@ -209,37 +209,37 @@ public class BillingService {
             if (dayEnd.isAfter(outTime)) {
                 dayEnd = outTime;
             }
-            long segTotal = Duration.between(cursor, dayEnd).toMinutes();
-            long nightMin = 0;
+            long segTotal = Duration.between(cursor, dayEnd).getSeconds();
+            long nightSeconds = 0;
             if (crossMidnight) {
                 // 前夜片段 [nightStart, 次日00:00)
-                nightMin += overlapMinutes(cursor, dayEnd,
+                nightSeconds += overlapSeconds(cursor, dayEnd,
                         LocalDateTime.of(dayStart, nightStart), dayStart.plusDays(1).atStartOfDay());
                 // 后夜片段 [00:00, nightEnd)
-                nightMin += overlapMinutes(cursor, dayEnd,
+                nightSeconds += overlapSeconds(cursor, dayEnd,
                         LocalDateTime.of(dayStart, LocalTime.MIDNIGHT), LocalDateTime.of(dayStart, nightEnd));
             } else {
-                nightMin += overlapMinutes(cursor, dayEnd,
+                nightSeconds += overlapSeconds(cursor, dayEnd,
                         LocalDateTime.of(dayStart, nightStart), LocalDateTime.of(dayStart, nightEnd));
             }
-            long dayMin = Math.max(0, segTotal - nightMin);
+            long daySeconds = Math.max(0, segTotal - nightSeconds);
             if (remainingFree > 0) {
-                long take = Math.min(remainingFree, dayMin);
-                dayMin -= take;
-                remainingFree -= (int) take;
+                long take = Math.min(remainingFree, daySeconds);
+                daySeconds -= take;
+                remainingFree -= take;
             }
-            if (dayMin > 0) {
-                addDayItem(rule, items, cursor, dayEnd, dayMin);
+            if (daySeconds > 0) {
+                addDayItem(rule, items, cursor, dayEnd, daySeconds);
             }
             cursor = dayEnd;
         }
     }
 
-    /** 两区间重叠分钟数，无交集返回 0 */
-    private long overlapMinutes(LocalDateTime aStart, LocalDateTime aEnd, LocalDateTime bStart, LocalDateTime bEnd) {
+    /** 两区间重叠秒数，无交集返回 0 */
+    private long overlapSeconds(LocalDateTime aStart, LocalDateTime aEnd, LocalDateTime bStart, LocalDateTime bEnd) {
         LocalDateTime os = aStart.isAfter(bStart) ? aStart : bStart;
         LocalDateTime oe = aEnd.isBefore(bEnd) ? aEnd : bEnd;
-        return os.isBefore(oe) ? Duration.between(os, oe).toMinutes() : 0;
+        return os.isBefore(oe) ? Duration.between(os, oe).getSeconds() : 0;
     }
 
     private void addItem(List<BillingDetail.Item> items, String type, String period, String desc, BigDecimal amount) {

@@ -65,6 +65,13 @@ public class ParkingService {
     public Map<String, Object> vehicleIn(String plateNo, Long spaceId, Long areaId, String remark) {
         plateNo = normalizePlate(plateNo);
 
+        areaScope.checkAreaAccess(areaId, "无权在该停车场入场");
+        ParkingArea area = areaMapper.selectOne(new LambdaQueryWrapper<ParkingArea>()
+                .eq(ParkingArea::getId, areaId).last("FOR SHARE"));
+        if (area == null || !Integer.valueOf(1).equals(area.getStatus())) {
+            throw BizException.conflict("停车场不存在或已停用");
+        }
+
         // 1. 校验重复入场
         Long exist = recordMapper.selectCount(new LambdaQueryWrapper<ParkingRecord>()
                 .eq(ParkingRecord::getPlateNo, plateNo)
@@ -102,19 +109,20 @@ public class ParkingService {
                 throw BizException.badRequest("所选车位不属于该停车场，请重新选择");
             }
             areaScope.checkAreaAccess(target.getAreaId(), "无权在[" + areaName(target.getAreaId()) + "]停车场入场");
-            occupySpace(allocatedSpaceId);
+            occupySpace(allocatedSpaceId, areaId);
         }
 
         // 4. 月卡判断（按实际入场区域：月卡仅在其所属停车场或全场通用卡有效）
         ParkingSpace space = spaceMapper.selectById(allocatedSpaceId);
-        MembershipCard card = validCard(plateNo, space.getAreaId());
+        LocalDateTime enteredAt = LocalDateTime.now().withNano(0);
+        MembershipCard card = validCard(plateNo, space.getAreaId(), enteredAt);
 
         // 5. 创建在场记录
         ParkingRecord record = new ParkingRecord();
         record.setPlateNo(plateNo);
         record.setSpaceId(allocatedSpaceId);
         record.setAreaId(space.getAreaId());
-        record.setInTime(LocalDateTime.now());
+        record.setInTime(enteredAt);
         record.setStatus(0);
         record.setIsMember(card == null ? 0 : 1);
         record.setCardId(card == null ? null : card.getId());
@@ -123,7 +131,11 @@ public class ParkingService {
         record.setDiscountAmount(BigDecimal.ZERO);
         record.setOperatorIn(UserContext.userId());
         record.setRemark(remark);
-        recordMapper.insert(record);
+        try {
+            recordMapper.insert(record);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw BizException.conflict("车牌或车位已有在场记录，请刷新");
+        }
 
         logService.save("出入场", "车辆入场", "车牌[" + plateNo + "]入场，车位[" + space.getSpaceNo() + "]");
 
@@ -200,16 +212,18 @@ public class ParkingService {
         areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
-        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId());
+        LocalDateTime outTime = LocalDateTime.now().withNano(0);
+        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId(), outTime);
         boolean memberFree = card != null;
-        BillingDetail detail = billingService.calculateDetail(record.getInTime(), LocalDateTime.now(), rule, memberFree);
-        Map<String, Object> data = toPreview(record, rule, memberFree, detail);
+        BillingDetail detail = billingService.calculateDetail(record.getInTime(), outTime, rule, memberFree);
+        Map<String, Object> data = toPreview(record, rule, memberFree, detail, outTime);
         logService.save("出入场", "出场试算", "车牌[" + plateNo + "]试算金额" + detail.getTotal());
         return data;
     }
 
     @Transactional
-    public Map<String, Object> outSettle(Long recordId, Integer payType, BigDecimal discount, String remark) {
+    public Map<String, Object> outSettle(Long recordId, Integer payType, BigDecimal discount, String remark,
+                                          BigDecimal expectedAmount, boolean expectedMemberFree) {
         // 行锁防止并发出场
         ParkingRecord record = recordMapper.selectInRecordForUpdate(recordId);
         if (record == null) {
@@ -218,15 +232,22 @@ public class ParkingService {
         areaScope.checkAreaAccess(record.getAreaId(), "无权操作该停车场的车辆");
         BillingRule rule = billingService.activeRule(record.getAreaId());
         // 出场时实时判断月卡有效性：有效期内免费，过期/无卡按普通规则计费
-        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId());
+        LocalDateTime outTime = LocalDateTime.now().withNano(0);
+        MembershipCard card = validCard(record.getPlateNo(), record.getAreaId(), outTime);
         boolean memberFree = card != null;
-        BigDecimal amount = memberFree ? BigDecimal.ZERO : billingService.calculate(record.getInTime(), rule, false);
+        BigDecimal amount = billingService.calculate(record.getInTime(), outTime, rule, memberFree);
+        if (amount.compareTo(expectedAmount) != 0 || memberFree != expectedMemberFree) {
+            throw BizException.conflict("费用或月卡资格已变化，请重新试算后确认");
+        }
+        if (!memberFree && (payType == null || payType < 1 || payType > 3)) {
+            throw BizException.badRequest("请选择有效的支付方式");
+        }
         discount = discount == null ? BigDecimal.ZERO : discount;
-        if (discount.compareTo(BigDecimal.ZERO) < 0 || discount.compareTo(amount) > 0) {
+        if (discount.stripTrailingZeros().scale() > 2 || discount.compareTo(BigDecimal.ZERO) < 0 || discount.compareTo(amount) > 0) {
             throw BizException.badRequest("减免金额不合法");
         }
         BigDecimal payable = amount.subtract(discount);
-        Integer finalPayType = payType == null ? 1 : payType; // 默认现金，避免空指针
+        Integer finalPayType = payType;
         if (memberFree) {
             payable = BigDecimal.ZERO;
             discount = BigDecimal.ZERO;
@@ -245,7 +266,7 @@ public class ParkingService {
         order.setPayType(finalPayType);
         order.setStatus(1);
         order.setOperatorId(UserContext.userId());
-        order.setPayTime(LocalDateTime.now());
+        order.setPayTime(outTime);
         order.setRemark(remark);
         orderMapper.insert(order);
 
@@ -257,14 +278,14 @@ public class ParkingService {
             payment.setAmount(payable);
             payment.setStatus(1);
             payment.setOperatorId(UserContext.userId());
-            payment.setPayTime(LocalDateTime.now());
+            payment.setPayTime(outTime);
             paymentRecordMapper.insert(payment);
         }
 
         // 更新停车记录
         ParkingRecord update = new ParkingRecord();
         update.setId(record.getId());
-        update.setOutTime(LocalDateTime.now());
+        update.setOutTime(outTime);
         update.setStatus(1);
         update.setBillingRuleId(rule.getId());
         update.setChargeAmount(amount);
@@ -301,7 +322,7 @@ public class ParkingService {
 
     @Transactional
     public Map<String, Object> manualOut(Long recordId, String remark) {
-        ParkingRecord record = recordMapper.selectById(recordId);
+        ParkingRecord record = recordMapper.selectInRecordForUpdate(recordId);
         if (record == null || record.getStatus() != 0) {
             throw BizException.conflict("未找到在场记录");
         }
@@ -310,6 +331,7 @@ public class ParkingService {
         update.setId(record.getId());
         update.setOutTime(LocalDateTime.now());
         update.setStatus(2); // 异常完结
+        update.setOperatorOut(UserContext.userId());
         update.setRemark(remark);
         recordMapper.updateById(update);
         if (record.getSpaceId() != null) {
@@ -342,12 +364,13 @@ public class ParkingService {
         return record;
     }
 
-    private MembershipCard validCard(String plateNo, Long areaId) {
+    private MembershipCard validCard(String plateNo, Long areaId, LocalDateTime at) {
         // 月卡仅在其所属停车场(areaId 匹配)或全场通用卡(areaId 为空)有效
         return cardMapper.selectOne(new LambdaQueryWrapper<MembershipCard>()
                 .eq(MembershipCard::getPlateNo, plateNo)
                 .eq(MembershipCard::getStatus, 1)
-                .ge(MembershipCard::getEndTime, LocalDateTime.now())
+                .le(MembershipCard::getStartTime, at)
+                .ge(MembershipCard::getEndTime, at)
                 .and(areaId != null, w -> w.isNull(MembershipCard::getAreaId)
                         .or().eq(MembershipCard::getAreaId, areaId))
                 .last("LIMIT 1"));
@@ -381,6 +404,7 @@ public class ParkingService {
         for (ParkingSpace s : spaces) {
             int rows = spaceMapper.update(null, new LambdaUpdateWrapper<ParkingSpace>()
                     .eq(ParkingSpace::getId, s.getId())
+                    .eq(ParkingSpace::getAreaId, areaId)
                     .eq(ParkingSpace::getStatus, 0)
                     .set(ParkingSpace::getStatus, 1));
             if (rows > 0) {
@@ -390,9 +414,10 @@ public class ParkingService {
         return null;
     }
 
-    private void occupySpace(Long spaceId) {
+    private void occupySpace(Long spaceId, Long areaId) {
         int rows = spaceMapper.update(null, new LambdaUpdateWrapper<ParkingSpace>()
                 .eq(ParkingSpace::getId, spaceId)
+                .eq(ParkingSpace::getAreaId, areaId)
                 .eq(ParkingSpace::getStatus, 0)
                 .set(ParkingSpace::getStatus, 1));
         if (rows == 0) {
@@ -401,9 +426,13 @@ public class ParkingService {
     }
 
     private void releaseSpace(Long spaceId) {
-        spaceMapper.update(null, new LambdaUpdateWrapper<ParkingSpace>()
+        int rows = spaceMapper.update(null, new LambdaUpdateWrapper<ParkingSpace>()
                 .eq(ParkingSpace::getId, spaceId)
+                .eq(ParkingSpace::getStatus, 1)
                 .set(ParkingSpace::getStatus, 0));
+        if (rows != 1) {
+            throw BizException.conflict("车位状态异常，未完成出场，请核对");
+        }
     }
 
     private String spaceNo(Long spaceId) {
@@ -434,7 +463,7 @@ public class ParkingService {
         return m;
     }
 
-    private Map<String, Object> toPreview(ParkingRecord r, BillingRule rule, boolean memberFree, BillingDetail detail) {
+    private Map<String, Object> toPreview(ParkingRecord r, BillingRule rule, boolean memberFree, BillingDetail detail, LocalDateTime outTime) {
         Map<String, Object> ruleMap = new LinkedHashMap<>();
         ruleMap.put("ruleId", rule.getId());
         ruleMap.put("name", rule.getName());
@@ -448,8 +477,8 @@ public class ParkingService {
         m.put("recordId", r.getId());
         m.put("plateNo", r.getPlateNo());
         m.put("inTime", r.getInTime());
-        m.put("outTime", LocalDateTime.now());
-        m.put("durationMinutes", durationMinutes(r));
+        m.put("outTime", outTime);
+        m.put("durationMinutes", Duration.between(r.getInTime(), outTime).toMinutes());
         m.put("isMember", r.getIsMember());
         m.put("memberFree", memberFree);
         m.put("spaceNo", r.getSpaceId() == null ? "" : spaceNo(r.getSpaceId()));

@@ -10,13 +10,14 @@
           <el-form-item label="车牌号">
             <el-input
               v-model="plateNo"
+              :disabled="settleLoading"
               placeholder="输入车牌查询在场车辆"
               size="large"
               @keyup.enter="onPreview"
             />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="previewLoading" @click="onPreview">查询 / 试算</el-button>
+            <el-button type="primary" :disabled="settleLoading" :loading="previewLoading" @click="onPreview">查询 / 试算</el-button>
           </el-form-item>
         </el-form>
 
@@ -97,7 +98,7 @@
             <el-button type="primary" :loading="settleLoading" @click="onSettle">
               {{ preview.memberFree ? '月卡免费放行' : '确认收款并放行' }}
             </el-button>
-            <el-button @click="reset">重新查询</el-button>
+            <el-button :disabled="settleLoading" @click="reset">重新查询</el-button>
           </el-form-item>
         </el-form>
 
@@ -119,7 +120,7 @@
 
 <script setup>
 defineOptions({ name: 'ParkingOut' })
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { outPreview, outSettle } from '@/api'
@@ -145,23 +146,38 @@ const formatDuration = (minutes) => {
 const feeTypeText = (t) => ({ DAY: '白天', NIGHT: '夜间', ONCE: '按次', FREE: '免费' }[t] || t || '-')
 const feeTypeTag = (t) => ({ DAY: '', NIGHT: 'warning', ONCE: 'primary', FREE: 'success' }[t] || 'info')
 
+let requestId = 0
+watch(plateNo, () => {
+  requestId++
+  preview.value = null
+  result.value = null
+  previewLoading.value = false
+}, { flush: 'sync' })
+
 const onPreview = async () => {
+  if (settleLoading.value || previewLoading.value) return
+  const id = ++requestId
+  preview.value = null
+  result.value = null
   if (!plateNo.value.trim()) {
     ElMessage.warning('请输入车牌号')
     return
   }
   previewLoading.value = true
   try {
-    preview.value = await outPreview({ plateNo: plateNo.value.trim() })
+    const data = await outPreview({ plateNo: plateNo.value.trim() })
+    if (id !== requestId) return
+    preview.value = data
     discount.value = 0
     remark.value = DEFAULT_REMARK
     result.value = null
   } finally {
-    previewLoading.value = false
+    if (id === requestId) previewLoading.value = false
   }
 }
 
 const onSettle = async () => {
+  if (!preview.value || settleLoading.value || previewLoading.value) return
   if (preview.value.memberFree) {
     discount.value = 0
   }
@@ -169,13 +185,15 @@ const onSettle = async () => {
   try {
     result.value = await outSettle({
       recordId: preview.value.recordId,
+      expectedAmount: preview.value.amount,
+      expectedMemberFree: preview.value.memberFree,
       payType: preview.value.memberFree ? null : payType.value,
       discount: discount.value,
       remark: remark.value.trim() || null
     })
     ElMessage.success('出场结算成功')
-    preview.value = null
   } finally {
+    preview.value = null
     settleLoading.value = false
   }
 }

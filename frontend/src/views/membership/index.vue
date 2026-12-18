@@ -63,7 +63,7 @@
             <el-select v-model="cardForm.areaId" style="width: 100%" placeholder="选择停车场" clearable>
               <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
-            <div class="form-tip">月卡仅在该停车场有效；不选表示全场通用</div>
+            <div class="form-tip">月卡仅在该停车场有效<span v-if="userStore.isAdmin">；不选表示全场通用</span></div>
           </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="cardSaving" @click="onCreateCard">
@@ -114,7 +114,7 @@
           <el-table-column label="操作" width="140">
             <template #default="{ row }">
               <el-button
-                v-if="row.status === 1"
+                v-if="row.status === 1 || row.status === 0"
                 link
                 type="primary"
                 @click="onRenewCard(row)"
@@ -298,6 +298,10 @@ const onCreateCard = async () => {
   }
   if (!cardForm.packageId) {
     ElMessage.warning('请选择套餐')
+    return
+  }
+  if (!userStore.isAdmin && !cardForm.areaId) {
+    ElMessage.warning('请选择负责的停车场')
     return
   }
   cardSaving.value = true

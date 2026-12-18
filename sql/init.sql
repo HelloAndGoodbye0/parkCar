@@ -173,6 +173,10 @@ CREATE TABLE parking_record (
     update_time      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     deleted          TINYINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
+    active_plate VARCHAR(20) GENERATED ALWAYS AS (IF(status = 0 AND deleted = 0, plate_no, NULL)) VIRTUAL,
+    active_space BIGINT GENERATED ALWAYS AS (IF(status = 0 AND deleted = 0, space_id, NULL)) VIRTUAL,
+    UNIQUE KEY uk_active_plate (active_plate),
+    UNIQUE KEY uk_active_space (active_space),
     KEY idx_plate_no (plate_no),
     KEY idx_status (status),
     KEY idx_in_time (in_time),
@@ -201,7 +205,7 @@ CREATE TABLE billing_order (
     deleted     TINYINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY uk_order_no (order_no),
-    KEY idx_record_id (record_id),
+    UNIQUE KEY uk_record_order (record_id),
     KEY idx_plate_no (plate_no),
     KEY idx_create_time (create_time)
 ) ENGINE = InnoDB COMMENT = '收费订单';
@@ -258,6 +262,8 @@ CREATE TABLE membership_card (
     deleted      TINYINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     KEY idx_area_id (area_id),
+    active_card_plate VARCHAR(20) GENERATED ALWAYS AS (IF(status = 1 AND deleted = 0, plate_no, NULL)) VIRTUAL,
+    UNIQUE KEY uk_active_card_plate (active_card_plate),
     KEY idx_plate_status (plate_no, status),
     KEY idx_end_time (end_time)
 ) ENGINE = InnoDB COMMENT = '月卡';

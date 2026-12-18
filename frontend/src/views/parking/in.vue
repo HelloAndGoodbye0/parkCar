@@ -99,7 +99,7 @@
 
 <script setup>
 defineOptions({ name: 'ParkingIn' })
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { vehicleIn, getAreas, getSpaces, getCurrentRecords } from '@/api'
@@ -145,15 +145,31 @@ const load = async () => {
 }
 
 const loadAreas = async () => {
-  areas.value = await getAreas()
+  areas.value = (await getAreas()).filter(area => area.status === 1)
   // 只有一个停车场时默认选中
   if (areas.value.length === 1) form.areaId = areas.value[0].id
 }
 
+let spaceRequest = 0
 const loadSpaces = async () => {
-  const data = await getSpaces({ page: 1, size: 200 })
-  spaces.value = data.records
+  const id = ++spaceRequest
+  const areaId = form.areaId
+  spaces.value = []
+  if (!areaId) return
+  const available = []
+  for (let page = 1; ; page++) {
+    const data = await getSpaces({ areaId, status: 0, page, size: 100 })
+    if (id !== spaceRequest) return
+    available.push(...data.records)
+    if (!data.records.length || available.length >= data.total) break
+  }
+  spaces.value = available
 }
+
+watch(() => form.areaId, () => {
+  form.spaceId = null
+  loadSpaces()
+}, { flush: 'sync' })
 
 const onSubmit = async () => {
   await formRef.value.validate()
@@ -190,7 +206,7 @@ const goOut = (plateNo) => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAreas(), loadSpaces()])
+  await loadAreas()
   await load()
 })
 </script>

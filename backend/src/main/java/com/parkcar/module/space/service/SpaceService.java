@@ -241,9 +241,12 @@ public class SpaceService {
 
     @Transactional
     public void spaceUpdate(Long id, ParkingSpace space) {
-        ParkingSpace exist = spaceMapper.selectById(id);
+        ParkingSpace exist = lockedSpace(id);
         if (exist == null) {
             throw BizException.notFound("车位不存在");
+        }
+        if (exist.getStatus() == 1 && !exist.getAreaId().equals(space.getAreaId())) {
+            throw BizException.conflict("占用中的车位不能移至其他停车场");
         }
         Long duplicate = spaceMapper.selectCount(new LambdaQueryWrapper<ParkingSpace>()
                 .eq(ParkingSpace::getSpaceNo, space.getSpaceNo())
@@ -265,7 +268,7 @@ public class SpaceService {
 
     @Transactional
     public void spaceDelete(Long id) {
-        ParkingSpace space = spaceMapper.selectById(id);
+        ParkingSpace space = lockedSpace(id);
         if (space == null) {
             return;
         }
@@ -277,14 +280,22 @@ public class SpaceService {
         logService.save("车位管理", "删除车位", "删除车位[" + space.getSpaceNo() + "]");
     }
 
+    private ParkingSpace lockedSpace(Long id) {
+        return spaceMapper.selectOne(new LambdaQueryWrapper<ParkingSpace>()
+                .eq(ParkingSpace::getId, id).last("FOR UPDATE"));
+    }
+
     @Transactional
     public void spaceChangeStatus(Long id, Integer status) {
-        ParkingSpace space = spaceMapper.selectById(id);
+        ParkingSpace space = lockedSpace(id);
         if (space == null) {
             throw BizException.notFound("车位不存在");
         }
-        if (space.getStatus() == 1 && (status == 2 || status == 3)) {
-            throw BizException.conflict("车位被占用，无法禁用或维护");
+        if (status == null || (status != 0 && status != 2 && status != 3)) {
+            throw BizException.badRequest("只能设置空闲、禁用或维护状态");
+        }
+        if (space.getStatus() == 1) {
+            throw BizException.conflict("车位被占用，无法手动变更状态");
         }
         ParkingSpace update = new ParkingSpace();
         update.setId(id);

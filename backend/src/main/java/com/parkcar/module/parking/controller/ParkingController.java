@@ -54,6 +54,10 @@ public class ParkingController {
         private Long recordId;
         private Integer payType;
         private BigDecimal discount;
+        @NotNull(message = "请重新试算停车费")
+        private BigDecimal expectedAmount;
+        @NotNull(message = "请重新试算月卡资格")
+        private Boolean expectedMemberFree;
         private String remark;
     }
 
@@ -98,8 +102,9 @@ public class ParkingController {
     /** 出场结算 */
     @PostMapping("/out/settle")
     @RequireRole({"ADMIN", "OPERATOR"})
-    public Result<Map<String, Object>> outSettle(@RequestBody SettleRequest req) {
-        return Result.ok(parkingService.outSettle(req.getRecordId(), req.getPayType(), req.getDiscount(), req.getRemark()));
+    public Result<Map<String, Object>> outSettle(@RequestBody @Valid SettleRequest req) {
+        return Result.ok(parkingService.outSettle(req.getRecordId(), req.getPayType(), req.getDiscount(), req.getRemark(),
+                req.getExpectedAmount(), req.getExpectedMemberFree()));
     }
 
     /** 手工出场（异常完结） */

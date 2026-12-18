@@ -110,7 +110,13 @@ public class MembershipService {
             qw.in(areaId == null, MembershipCard::getAreaId, visible);
         }
         qw.like(StringUtils.hasText(plateNo), MembershipCard::getPlateNo, plateNo);
-        qw.eq(status != null, MembershipCard::getStatus, status);
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        if (Integer.valueOf(0).equals(status)) {
+            qw.and(w -> w.eq(MembershipCard::getStatus, 0)
+                    .or(v -> v.eq(MembershipCard::getStatus, 1).lt(MembershipCard::getEndTime, now)));
+        } else if (status != null) {
+            qw.eq(MembershipCard::getStatus, status).ge(status == 1, MembershipCard::getEndTime, now);
+        }
         qw.eq(areaId != null, MembershipCard::getAreaId, areaId);
         qw.orderByDesc(MembershipCard::getId);
         Page<MembershipCard> p = cardMapper.selectPage(new Page<>(page, size), qw);
@@ -132,7 +138,7 @@ public class MembershipService {
             m.put("ownerPhone", c.getOwnerPhone());
             m.put("startTime", c.getStartTime());
             m.put("endTime", c.getEndTime());
-            m.put("status", c.getStatus());
+            m.put("status", c.getStatus() == 1 && c.getEndTime().isBefore(now) ? 0 : c.getStatus());
             return m;
         }).collect(Collectors.toList());
         return PageResult.of(p.getTotal(), page, size, records);
@@ -142,11 +148,13 @@ public class MembershipService {
         MembershipCard card = cardMapper.selectOne(new LambdaQueryWrapper<MembershipCard>()
                 .eq(MembershipCard::getPlateNo, plateNo)
                 .eq(MembershipCard::getStatus, 1)
+                .ge(MembershipCard::getEndTime, LocalDateTime.now().withNano(0))
                 .orderByDesc(MembershipCard::getId)
                 .last("LIMIT 1"));
         if (card == null) {
             return null;
         }
+        areaScope.checkAreaAccess(card.getAreaId(), "无权查看该月卡");
         ParkingArea area = card.getAreaId() == null ? null : areaMapper.selectById(card.getAreaId());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", card.getId());
@@ -171,7 +179,7 @@ public class MembershipService {
         // 校验并解析所属停车场(区域)
         List<Long> visible = areaScope.visibleAreaIds();
         if (visible != null) {
-            if (visible.isEmpty() || (areaId != null && !visible.contains(areaId))) {
+            if (areaId == null || !visible.contains(areaId)) {
                 throw BizException.forbidden("无权限为该停车场办理月卡");
             }
         }
@@ -179,6 +187,7 @@ public class MembershipService {
         if (areaId != null && area == null) {
             throw BizException.notFound("所属停车场不存在");
         }
+        expireCards(plateNo);
         Long active = cardMapper.selectCount(new LambdaQueryWrapper<MembershipCard>()
                 .eq(MembershipCard::getPlateNo, plateNo)
                 .eq(MembershipCard::getStatus, 1));
@@ -197,7 +206,11 @@ public class MembershipService {
         card.setStartTime(start);
         card.setEndTime(end);
         card.setStatus(1);
-        cardMapper.insert(card);
+        try {
+            cardMapper.insert(card);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw BizException.conflict("该车牌已有有效月卡");
+        }
 
         // 生成月卡订单
         BillingOrder order = new BillingOrder();
@@ -228,9 +241,17 @@ public class MembershipService {
         return data;
     }
 
+    private void expireCards(String plateNo) {
+        cardMapper.update(null, new LambdaUpdateWrapper<MembershipCard>()
+                .eq(MembershipCard::getPlateNo, plateNo).eq(MembershipCard::getStatus, 1)
+                .lt(MembershipCard::getEndTime, LocalDateTime.now().withNano(0))
+                .set(MembershipCard::getStatus, 0));
+    }
+
     @Transactional
     public Map<String, Object> cardRenew(Long cardId, Long packageId) {
-        MembershipCard card = cardMapper.selectById(cardId);
+        MembershipCard card = cardMapper.selectOne(new LambdaQueryWrapper<MembershipCard>()
+                .eq(MembershipCard::getId, cardId).last("FOR UPDATE"));
         if (card == null) {
             throw BizException.notFound("月卡不存在");
         }
@@ -239,6 +260,14 @@ public class MembershipService {
             throw BizException.notFound("套餐不存在");
         }
         checkPackageAvailable(pkg);
+        if (card.getAreaId() == null && areaScope.visibleAreaIds() != null) {
+            throw BizException.forbidden("全场通用卡请由管理员续费");
+        }
+        areaScope.checkAreaAccess(card.getAreaId(), "无权为该月卡续费");
+        if (card.getStatus() == 2) {
+            throw BizException.conflict("已退订月卡不能续费");
+        }
+        expireCards(card.getPlateNo());
         // 从原到期时间或当前时间续期
         LocalDateTime base = card.getEndTime() != null && card.getEndTime().isAfter(LocalDateTime.now())
                 ? card.getEndTime() : LocalDateTime.now();
@@ -248,7 +277,11 @@ public class MembershipService {
         update.setId(cardId);
         update.setEndTime(newEnd);
         update.setStatus(1);
-        cardMapper.updateById(update);
+        try {
+            cardMapper.updateById(update);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw BizException.conflict("该车牌已有其他有效月卡，请核对后续费");
+        }
 
         BillingOrder order = new BillingOrder();
         order.setOrderNo(genOrderNo());
@@ -277,7 +310,8 @@ public class MembershipService {
 
     @Transactional
     public void cardCancel(Long cardId) {
-        MembershipCard card = cardMapper.selectById(cardId);
+        MembershipCard card = cardMapper.selectOne(new LambdaQueryWrapper<MembershipCard>()
+                .eq(MembershipCard::getId, cardId).last("FOR UPDATE"));
         if (card == null) {
             return;
         }
