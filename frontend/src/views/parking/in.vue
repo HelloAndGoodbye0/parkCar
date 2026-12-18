@@ -1,6 +1,6 @@
 <template>
-  <el-row :gutter="16">
-    <el-col :span="10">
+  <el-row :gutter="18" class="parking-flow">
+    <el-col :span="24" :md="10">
       <el-card shadow="never">
         <template #header>
           <span class="card-title">车辆入场</span>
@@ -49,12 +49,12 @@
       </el-card>
     </el-col>
 
-    <el-col :span="14">
+    <el-col :span="24" :md="14">
       <el-card shadow="never">
         <template #header>
           <span class="card-title">当前在场车辆</span>
         </template>
-        <div style="margin-bottom: 12px; display: flex; gap: 8px">
+        <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap">
           <el-input
             v-model="query.plateNo"
             placeholder="按车牌查询"
@@ -86,7 +86,7 @@
         </el-table>
         <el-pagination
           v-model:current-page="query.page"
-          :page-size="query.size"
+          v-model:page-size="query.size"
           :total="total"
           layout="total, prev, pager, next"
           style="margin-top: 12px; justify-content: flex-end"
@@ -212,6 +212,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.parking-flow {row-gap:18px}
+.parking-flow :deep(.el-form-item) {margin-bottom:21px}
+.parking-flow :deep(.el-input--large input) {font-size:17px;font-weight:600;letter-spacing:1px}
+.parking-flow :deep(.el-input--large input::placeholder) {font-size:14px;font-weight:400;letter-spacing:0}
+.parking-flow :deep(.el-form-item__content) {row-gap:8px}
+
 .card-title {
   font-weight: 600;
 }

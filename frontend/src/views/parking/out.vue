@@ -1,6 +1,6 @@
 <template>
-  <el-row :gutter="16">
-    <el-col :span="10">
+  <el-row :gutter="18" class="parking-flow">
+    <el-col :span="24" :md="10">
       <el-card shadow="never">
         <template #header>
           <span class="card-title">车辆出场结算</span>
@@ -61,12 +61,15 @@
       </el-card>
     </el-col>
 
-    <el-col :span="14">
-      <el-card shadow="never" v-if="preview">
+    <el-col :span="24" :md="14">
+      <el-card shadow="never">
         <template #header>
-          <span class="card-title">收款确认</span>
+          <span class="card-title">{{ result ? '出场凭证' : '收款确认' }}</span>
         </template>
-        <el-form label-width="90px" style="max-width: 420px">
+        <el-empty v-if="!preview && !result" :image-size="76" description="查询车牌后，在此核对费用并确认放行">
+          <el-button link type="primary" @click="$router.push('/parking/current')">从在场车辆中选择</el-button>
+        </el-empty>
+        <el-form v-if="preview" label-width="90px" style="max-width: 420px">
           <el-form-item label="应收金额">
             <span style="color: #f56c6c; font-size: 18px; font-weight: bold">¥{{ preview.amount }}</span>
           </el-form-item>
@@ -113,6 +116,7 @@
             车位 {{ result.spaceNo }} 已释放，订单号 {{ result.orderNo }}
           </template>
         </el-alert>
+        <el-button v-if="result" type="primary" style="margin-top: 18px" @click="reset">下一辆车</el-button>
       </el-card>
     </el-col>
   </el-row>
@@ -215,6 +219,12 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.parking-flow {row-gap:18px}
+.parking-flow :deep(.el-form-item) {margin-bottom:21px}
+.parking-flow :deep(.el-input--large input) {font-size:17px;font-weight:600;letter-spacing:1px}
+.parking-flow :deep(.el-input--large input::placeholder) {font-size:14px;font-weight:400;letter-spacing:0}
+.parking-flow :deep(.el-form-item__content) {row-gap:8px}
+
 .card-title {
   font-weight: 600;
 }
