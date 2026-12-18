@@ -27,6 +27,14 @@
 
 > 说明：为降低部署门槛，一期采用数据库行锁保证并发安全，未引入 Redis；如需扩展可在二期加入。
 
+## Windows 本地调试
+
+安装 JDK 17、Node.js 22 和 Docker Desktop 后，双击根目录的 `runDev.bat`。脚本启动 Docker 中的 MySQL，在本机使用项目自带 Maven 打包并启动后端，按需安装前端依赖并启动 Vite。启动后访问 http://localhost:5173 ，新库默认账号为 `admin / 123456`。
+
+- 前端支持热更新，接口由 Vite 代理到本机 8080。若 8080 已占用，本地后端及代理一起切换到 8081。IDEA 使用 Remote JVM Debug 连接 `127.0.0.1:5005`。
+- 重复双击会复用运行中的服务。修改 Java 后在项目根目录运行 `.\runDev.bat restart` 重新打包。运行 `.\runDev.bat stop` 停止前后端，保留 MySQL 运行。日志在 `.local-dev`。
+- 脚本使用 `application.yml` 中的 `localhost:3306/park_car`，复用 `parkcar-mysql` 容器。容器不存在时使用 Docker Compose 创建。已有数据库不会自动迁移。若出现完整性约束提示，请先备份、暂停写入，再按 `sql/migrations/parking-integrity.sql` 中的说明检查和升级。
+
 ## Docker 部署（推荐）
 
 项目提供一键 Docker Compose 部署，包含 MySQL、后端、前端（Nginx）三个服务。

@@ -16,3 +16,5 @@ Thumbs.db
 # 环境配置
 .env.local
 .env.*.local
+
+.local-dev/
