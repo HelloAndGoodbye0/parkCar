@@ -202,7 +202,16 @@ async function locateCreated({ areaId, ids, firstOffset, firstId }) {
 }
 
 const occupied = ref(false)
+const snapshot = ({ id, areaId, areaName, areaStatus, spaceNo, storedStatus, type, remark }) =>
+  ({ id, areaId, areaName, areaStatus, spaceNo, storedStatus, type, remark })
+let original
+async function refreshOnConflict(error) {
+  if ([404, 409].includes(error.response?.status)) {
+    await Promise.all([load(), getAreas().then(data => { areas.value = data })])
+  }
+}
 const openEdit = (row) => {
+  original = snapshot(row)
   occupied.value = row.status === 1
   Object.assign(form, { id: row.id, areaId: row.areaId, spaceNo: row.spaceNo, type: row.type, remark: row.remark })
   dialogVisible.value = true
@@ -212,29 +221,39 @@ const onSave = async () => {
   await formRef.value.validate()
   saving.value = true
   try {
-    await updateSpace(form.id, form)
+    await updateSpace(form.id, { ...form, expected: original })
     ElMessage.success('修改成功')
     dialogVisible.value = false
     load()
+  } catch (error) {
+    if (error.response?.status === 404 || error.response?.data?.message?.includes('信息已变化')) {
+      dialogVisible.value = false
+    }
+    await refreshOnConflict(error)
   } finally {
     saving.value = false
   }
 }
 
 const onStatus = async (row, cmd) => {
-  await changeSpaceStatus(row.id, { status: Number(cmd) })
-  ElMessage.success('状态已调整')
-  load()
+  try {
+    await changeSpaceStatus(row.id, { status: Number(cmd), expected: snapshot(row) })
+    ElMessage.success('状态已调整')
+    load()
+  } catch (error) {
+    await refreshOnConflict(error)
+  }
 }
 
 const onDelete = (row) => {
-  ElMessageBox.confirm(`确定删除车位「${row.spaceNo}」吗？`, '提示', { type: 'warning' })
+  const expected = snapshot(row)
+  ElMessageBox.confirm(`确定删除${row.areaName}的车位「${row.spaceNo}」吗？`, '提示', { type: 'warning' })
     .then(async () => {
-      await deleteSpace(row.id)
+      await deleteSpace(row.id, expected)
       ElMessage.success('删除成功')
       load()
     })
-    .catch(() => {})
+    .catch(refreshOnConflict)
 }
 
 onMounted(async () => {

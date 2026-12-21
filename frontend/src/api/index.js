@@ -28,7 +28,7 @@ export const getSpaceOverview = () => request.get('/spaces/overview')
 export const getSpaceNumbering = (areaId) => request.get('/spaces/numbering', { params: { areaId } })
 export const batchCreateSpace = (data) => request.post('/spaces/batch', data)
 export const updateSpace = (id, data) => request.put(`/spaces/${id}`, data)
-export const deleteSpace = (id) => request.delete(`/spaces/${id}`)
+export const deleteSpace = (id, expected) => request.delete(`/spaces/${id}`, { data: { expected } })
 export const changeSpaceStatus = (id, data) => request.put(`/spaces/${id}/status`, data)
 
 // 出入场

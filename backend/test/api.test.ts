@@ -42,7 +42,7 @@ test('duplicate arrivals, amount confirmation, transaction rollback, release and
   const entered = await api('POST', '/records/in', vehicle)
   await api('POST', '/records/in', vehicle, 409)
   await api('POST', '/records/in', { plateNo: 'B', areaId: 1, spaceId: entered.spaceId }, 409)
-  await api('PUT', '/spaces/' + entered.spaceId + '/status', { status: 0 }, 409)
+  await api('PUT', '/spaces/' + entered.spaceId + '/status', { status: 0, expected: (await api('GET', '/spaces')).records[0] }, 409)
   db.run("UPDATE parking_record SET in_time=datetime(in_time,'-30 minutes')")
   const preview = await api('POST', '/records/out/preview', vehicle)
   assert.ok(preview.amount >= 5)
@@ -186,8 +186,9 @@ test('occupied spaces keep their identity and duration matches the preview to th
   const { api, db } = await fixture(t)
   const entry = await api('POST', '/records/in', vehicle)
   const path = '/spaces/' + entry.spaceId
-  await api('PUT', path, { areaId: 1, spaceNo: 'NEW' }, 409)
-  await api('PUT', path, { areaId: 2, spaceNo: entry.spaceNo }, 409)
+  const expected = (await api('GET', '/spaces')).records[0]
+  await api('PUT', path, { areaId: 1, spaceNo: 'NEW', expected }, 409)
+  await api('PUT', path, { areaId: 2, spaceNo: entry.spaceNo, expected }, 409)
   db.run("UPDATE parking_record SET in_time=datetime('now','+8 hours','-901 seconds')")
   const preview = await api('POST', '/records/out/preview', vehicle)
   assert.equal(preview.spaceNo, entry.spaceNo)
@@ -209,7 +210,7 @@ test('disabled areas retain capacity but have no available spaces', async (t) =>
   assert.equal(disabled.total, stats.disabled)
   assert.equal(disabled.records[0].status, 2)
   assert.equal(disabled.records[0].storedStatus, 0)
-  await api('PUT', '/spaces/1/status', { status: 2 })
+  await api('PUT', '/spaces/1/status', { status: 2, expected: disabled.records[0] })
   await api('PUT', '/areas/1', { name: 'A区', status: 1 })
   assert.equal((await api('GET', '/spaces?status=0')).total, 59)
   assert.equal((await api('GET', '/spaces?status=2')).total, 1)
@@ -228,7 +229,7 @@ test('completed records retain entry names after a space move and area rename', 
   await api('POST', '/records/out/settle', {
     recordId: entry.recordId, expectedAmount: 0, expectedMemberFree: false, payType: 1,
   })
-  await api('PUT', '/spaces/' + entry.spaceId, { areaId: 2, spaceNo: 'B-NEW' })
+  await api('PUT', '/spaces/' + entry.spaceId, { areaId: 2, spaceNo: 'B-NEW', expected: (await api('GET', '/spaces')).records[0] })
   await api('PUT', '/areas/1', { name: '新区' })
   const record = (await api('GET', '/records')).records[0]
   assert.equal(record.areaName, 'A区')
@@ -236,6 +237,36 @@ test('completed records retain entry names after a space move and area rename', 
   assert.equal(order.areaName, record.areaName)
   assert.equal((await api('GET', '/orders/' + order.orderNo)).order.areaName, record.areaName)
   assert.equal(record.spaceNo, entry.spaceNo)
+})
+test('stale space edits, status updates and deletes cannot overwrite another administrator', async (t) => {
+  const { api, login } = await fixture(t)
+  const second = await login('admin')
+  const getRow = async () => (await api('GET', '/spaces?size=100')).records.find((r: { id: number }) => r.id === 1)
+  const expected = await getRow()
+  await api('PUT', '/spaces/1', { expected, areaId: 2, spaceNo: 'B-NEW', type: 1 })
+  await second('PUT', '/spaces/1', { ...expected, expected, remark: '旧页面' }, 409)
+  await second('PUT', '/spaces/1/status', { expected, status: 2 }, 409)
+  await second('DELETE', '/spaces/1', { expected }, 409)
+  await second('DELETE', '/spaces/1', {}, 409)
+  const moved = await getRow()
+  assert.equal(moved.spaceNo, 'B-NEW')
+  assert.equal(moved.areaId, 2)
+  assert.equal(moved.type, 1)
+  assert.equal(moved.status, 0)
+  await api('PUT', '/spaces/1', { ...moved, expected: moved, remark: '新备注' })
+  await second('DELETE', '/spaces/1', { expected: moved }, 409)
+  const edited = await getRow()
+  await api('PUT', '/spaces/1/status', { expected: edited, status: 3 })
+  await second('DELETE', '/spaces/1', { expected: edited }, 409)
+  await second('DELETE', '/spaces/1', { expected: await getRow() })
+})
+test('numbering prefers a padded sequence over a floor number when samples tie', async (t) => {
+  const { api } = await fixture(t)
+  const { id } = await api('POST', '/areas', { name: '地下车库' })
+  const spaceNos = ['D-001-B1', 'D-002-B1', 'D-001-B2', 'D-002-B2']
+  await api('POST', '/spaces/batch', { areaId: id, spaceNos })
+  const data = await api('GET', '/spaces/numbering?areaId=' + id)
+  assert.deepEqual([data.prefix, data.start, data.width, data.suffix], ['D-', 3, 3, '-B2'])
 })
 test('numbering suggests the next global free number and ignores deleted spaces', async (t) => {
   const { api } = await fixture(t)
@@ -249,7 +280,8 @@ test('numbering suggests the next global free number and ignores deleted spaces'
   assert.ok(next.taken.includes('a-021'))
   await api('POST', '/spaces/batch', { areaId: 1, spaceNos: ['A-022', 'A-021'] }, 409)
   assert.equal((await api('GET', path)).start, 22)
-  await api('DELETE', '/spaces/' + other.id)
+  const otherRow = (await api('GET', '/spaces?areaId=2')).records[0]
+  await api('DELETE', '/spaces/' + other.id, { expected: otherRow })
   assert.equal((await api('GET', path)).start, 21)
   const area = await api('POST', '/areas', { name: 'D区' })
   const empty = await api('GET', '/spaces/numbering?areaId=' + area.id)
@@ -292,7 +324,7 @@ test('focus follows the first new space across page boundaries after concurrent 
   assert.equal(batch.firstId, batch.ids[1])
   const path = '/spaces?areaId=1&page=2&size=20&focusId=' + batch.firstId
   assert.equal((await api('GET', path)).current, 2)
-  await api('DELETE', '/spaces/1')
+  await api('DELETE', '/spaces/1', { expected: (await api('GET', '/spaces')).records[0] })
   const updated = await api('GET', path)
   assert.equal(updated.current, 1)
   assert.equal(updated.records[19].id, batch.firstId)
@@ -313,7 +345,7 @@ test('area status, custom rules, atomic batch creation and soft deletion', async
   await api('DELETE', '/billing-rules/' + rule.id, undefined, 409)
   await api('POST', '/billing-rules/' + rule.id + '/default')
   const space = (await api('GET', '/spaces?areaId=' + id)).records[0]
-  await api('DELETE', '/spaces/' + space.id)
+  await api('DELETE', '/spaces/' + space.id, { expected: space })
   await api('POST', '/spaces', { spaceNo: space.spaceNo, areaId: id })
 })
 test('second precision, caps, midnight and night overlap', () => {

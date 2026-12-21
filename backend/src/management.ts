@@ -1,4 +1,4 @@
-import type { Account, Context, Routes } from './types.ts'
+import type { Account, Context, Routes, Tables } from './types.ts'
 import type { Store } from './db.ts'
 import bcrypt from 'bcryptjs'
 import { profile, check, str, id, int, plate, page, filters, scope, entity } from './common.ts'
@@ -85,9 +85,9 @@ function numbering({ db, q }: Context) {
   const rows = db.all<{ area_id: number; space_no: string }>(
     'SELECT area_id, space_no FROM parking_space WHERE deleted=0 ORDER BY id DESC',
   )
-  // Prefer the most common sequence in this area. Newest wins a tie.
-  const groups = new Map<string, { prefix: string; suffix: string; start: number; width: number; count: number }>()
-  for (const row of rows) {
+  // Prefer the most common sequence, then the newest example, then its padded run.
+  const groups = new Map<string, { prefix: string; suffix: string; start: number; width: number; count: number; newest: number }>()
+  for (const [index, row] of rows.entries()) {
     if (row.area_id !== area.id) continue
     // Only the candidate sequence varies within a group. Try the last run
     // first so a single example still uses the previous numbering convention.
@@ -97,14 +97,16 @@ function numbering({ db, q }: Context) {
       const prefix = row.space_no.slice(0, match.index)
       const suffix = row.space_no.slice(match.index + digits.length)
       const key = JSON.stringify([numberKey(prefix), numberKey(suffix)])
-      const group = groups.get(key) || { prefix, suffix, start: 1, width: 1, count: 0 }
+      const group = groups.get(key) || { prefix, suffix, start: 1, width: 1, count: 0, newest: index }
       group.start = Math.max(group.start, Number(digits) + 1)
       if (digits.startsWith('0')) group.width = Math.max(group.width, digits.length)
       group.count++
       groups.set(key, group)
     }
   }
-  const best = [...groups.values()].sort((a, b) => b.count - a.count)[0]
+  const best = [...groups.values()].sort((a, b) =>
+    b.count - a.count || a.newest - b.newest || (a.count > 1 ? b.width - a.width : 0),
+  )[0]
   const prefix = best?.prefix ?? (area.name.replace(/区$/, '').slice(0, 30) || area.name) + '-'
   const suffix = best?.suffix ?? ''
   const width = best?.width ?? 3
@@ -115,6 +117,20 @@ function numbering({ db, q }: Context) {
   const tail = numberKey(suffix)
   while (start <= 9999999999 && keys.has(base + String(start).padStart(width, '0') + tail)) start++
   return { prefix, suffix, start: start <= 9999999999 ? start : null, width, taken }
+}
+
+// Called inside the same write transaction as the mutation.
+function checkSpaceSnapshot(db: Store, row: Tables['parking_space'], expected: unknown) {
+  check(expected && typeof expected === 'object' && !Array.isArray(expected), '请刷新车位列表后重试', 409)
+  const before = expected as Record<string, unknown>
+  const area = entity(db, 'parking_area', row.area_id)
+  check(
+    before.id === row.id && before.areaId === row.area_id && before.spaceNo === row.space_no &&
+      before.storedStatus === row.status && before.type === row.type && before.remark === row.remark &&
+      before.areaStatus === area.status && before.areaName === area.name,
+    '车位或所属停车场信息已变化，请核对最新信息后重试',
+    409,
+  )
 }
 
 function saveSpace({ db, b, p }: Context, batch = false) {
@@ -128,6 +144,7 @@ function saveSpace({ db, b, p }: Context, batch = false) {
     const data = { area_id, type, remark, space_no: str(number, 50, true) }
     if (p.id) {
       const old = entity(db, 'parking_space', p.id)
+      checkSpaceSnapshot(db, old, b.expected)
       check(old.status !== 1 || old.area_id === area_id, '占用车位不能跨场移动', 409)
       check(old.status !== 1 || old.space_no === data.space_no, '占用车位不能修改编号', 409)
       db.update('parking_space', old.id, data)
@@ -262,6 +279,7 @@ export function management({ get, write }: Routes) {
       remove ? '删除车位' : '调整车位状态',
       ({ db, p, b }) => {
         const row = entity(db, 'parking_space', p.id)
+        checkSpaceSnapshot(db, row, b.expected)
         check(row.status !== 1, '车位被占用', 409)
         const status = remove ? 0 : b.status
         check(typeof status === 'number' && [0, 2, 3].includes(status), '车位状态不合法')

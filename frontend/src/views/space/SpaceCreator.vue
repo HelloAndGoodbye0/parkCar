@@ -21,7 +21,7 @@
             <el-input v-model="form.prefix" :disabled="loading" placeholder="可留空" maxlength="49" />
           </el-form-item>
           <el-form-item label="起始编号">
-            <el-input-number v-model="form.start" :disabled="loading" :min="0" :max="9999999999" :precision="0" :controls="false" />
+            <el-input v-model="form.start" inputmode="numeric" :disabled="loading" placeholder="0 至 9999999999" />
           </el-form-item>
           <el-form-item label="新增数量">
             <el-input v-model="form.count" inputmode="numeric" class="quantity">
@@ -52,7 +52,7 @@
         </header>
         <div v-if="!form.areaId">选择停车场后自动检查编号</div>
         <div v-else-if="loading">正在获取编号…</div>
-        <div v-else-if="!ready">编号加载失败 <el-button link type="primary" @click="suggest()">重试</el-button></div>
+        <div v-else-if="!ready">编号加载失败 <el-button link type="primary" @click="suggest(retryReset)">重试</el-button></div>
         <div v-else-if="error" class="bad">{{ error }}</div>
         <template v-else>
           <div class="chips">
@@ -124,7 +124,9 @@ const form = reactive(defaults())
 const key = no => no.replace(/[a-z]/g, c => c.toUpperCase())
 const split = text => text.split(/[\r\n\t,，]+/).map(s => s.trim()).filter(Boolean)
 let request = 0
+let retryReset = true
 async function suggest(reset = true) {
+  retryReset = reset
   const id = ++request
   ready.value = false
   loading.value = true
@@ -170,8 +172,10 @@ function formatNumber(n) {
   return (form.prefix + String(n).padStart(form.width, '0') + form.suffix).trim()
 }
 
+const startNumber = computed(() => /^\d{1,10}$/.test(String(form.start)) ? Number(form.start) : null)
+
 function advanceStart() {
-  let next = form.start
+  let next = startNumber.value
   if (next == null) return
   while (next <= 9999999999 && taken.value.has(key(formatNumber(next)))) next++
   form.start = next <= 9999999999 ? next : null
@@ -187,7 +191,7 @@ const quantity = computed(() => {
 })
 const generated = computed(() => {
   const list = []
-  let next = form.start
+  let next = startNumber.value
   let skipped = 0
   if (mode.value !== 'auto' || next == null || !quantity.value) return { list, next, skipped }
   const omit = new Set(excluded.value.map(Number))
@@ -212,7 +216,7 @@ const error = computed(() => {
   if (mode.value === 'auto') {
     if (excluded.value.some(n => !/^\d{1,10}$/.test(n))) return '跳过序号请填写整数，用逗号分隔'
     if (!quantity.value) return '新增数量必须为 1 至 5000 的正整数'
-    if (form.start == null) return '请填写起始编号'
+    if (startNumber.value == null) return '起始编号须为 0 至 9999999999 的整数，最多 10 位'
     if (numbers.value.length !== quantity.value) return '序号超出范围，请调整起始编号'
   }
   if (!numbers.value.length) return '请输入车位编号'
@@ -234,9 +238,10 @@ const conflicts = computed(() => items.value.filter(item => item.reason))
 const valid = computed(() => items.value.filter(item => !item.reason))
 const ordered = computed(() => [...conflicts.value, ...valid.value])
 const shown = computed(() => ordered.value.slice((page.value - 1) * 18, page.value * 18))
-watch(items, () => {
-  page.value = 1
+watch(numbers, () => { page.value = 1 })
+watch(() => JSON.stringify(conflicts.value), () => {
   skip.value = false
+  page.value = 1
 })
 const canSave = computed(() => ready.value && valid.value.length > 0 && (!conflicts.value.length || skip.value))
 
