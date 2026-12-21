@@ -6,13 +6,11 @@ Vue 3 + Element Plus 前端，Fastify 5 + TypeScript 后端，SQLite 单文件�
 
 ## Windows 一键调试
 
-安装 Node.js 22.13 以上版本（建议 22.x 最新补丁版，含 npm）。双击 [runDev.bat](runDev.bat)，看到 Ready 后访问 [本地工作台](http://localhost:5173)。无需 Java、Maven、Docker 或独立数据库服务。
+安装 Node.js 22.13 以上版本（建议 22.x 最新补丁版，含 npm）。首次使用在根目录运行 `npm --prefix backend ci` 和 `npm --prefix frontend ci`。双击 [runDev.bat](runDev.bat)，在两个终端分别运行前后端的 `npm run dev`。启动后访问 [本地工作台](http://localhost:5173)。无需 Java、Maven、Docker 或独立数据库服务。
 
 | PowerShell 命令 | 用途 |
 | --- | --- |
-| `.\runDev.bat` | 按需安装依赖，启动或复用本项目开发服务 |
-| `.\runDev.bat restart` | 后端代码或配置变化后重启，前端由 Vite 热更新 |
-| `.\runDev.bat stop` | 停止开发服务，保留数据 |
+| `.\runDev.bat` | 启动前后端，在各自窗口按 Ctrl+C 停止 |
 | `npm --prefix backend run typecheck` | 严格检查后端、测试和工具脚本的类型 |
 | `npm --prefix backend run build` | 将后端编译到 `backend/dist` 并复制建表脚本 |
 | `npm --prefix backend test` | 运行隔离测试，不写业务库 |
@@ -35,7 +33,7 @@ docker compose logs -f backend
 
 - 本地和 Compose 默认共用 `backend/data/parkcar.sqlite`，**两种方式择一运行**。不要同时在 Windows 和 Linux 容器中打开同一 SQLite 文件。
 - 本地 API 为 `http://127.0.0.1:8080/api`，健康检查为 [GET /health](http://127.0.0.1:8080/health)。Vite 和 Nginx 都转发 `/api`。
-- 开发日志在 `.local-dev/dev.log`。Node 22 可能打印 SQLite 或 TypeScript 类型擦除的实验性提示。
+- 查看 `ParkCar backend` 和 `ParkCar frontend` 两个终端的实时日志。Node 22 可能打印 SQLite 或 TypeScript 类型擦除的实验性提示。
 - 使用单进程和本地磁盘。备份前停止服务并复制完整数据目录。切勿将运行库、备份或密码提交到 Git。
 
 ## 文档

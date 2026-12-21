@@ -1,10 +1,3 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-node --experimental-strip-types backend\tools\dev.ts %1
-if errorlevel 1 (
-    echo See .local-dev\dev.log for details.
-    pause
-    exit /b 1
-)
-exit /b 0
+start "ParkCar backend" /D "%~dp0backend" cmd /k npm run dev
+start "ParkCar frontend" /D "%~dp0frontend" cmd /k npm run dev
