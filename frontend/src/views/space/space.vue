@@ -41,9 +41,9 @@
         <el-table-column label="类型" width="90">
           <template #default="{ row }">{{ typeText(row.type) }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="140">
           <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small">{{ statusText(row.status) }}</el-tag>
+            <el-tag :type="statusTag(row.status)" size="small">{{ row.areaStatus === 0 && row.storedStatus === 0 ? '禁用（停车场停用）' : statusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" />
@@ -54,9 +54,9 @@
               <el-button link type="warning">状态调整</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="2" v-if="row.status !== 2">禁用</el-dropdown-item>
-                  <el-dropdown-item command="3" v-if="row.status !== 3">维护</el-dropdown-item>
-                  <el-dropdown-item command="0" v-if="row.status !== 0">恢复正常</el-dropdown-item>
+                  <el-dropdown-item command="2" v-if="row.storedStatus !== 2">禁用</el-dropdown-item>
+                  <el-dropdown-item command="3" v-if="row.storedStatus !== 3">维护</el-dropdown-item>
+                  <el-dropdown-item command="0" v-if="row.storedStatus !== 0">恢复正常</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

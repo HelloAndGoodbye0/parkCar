@@ -6,11 +6,17 @@
 
     <el-form inline style="margin-bottom: 12px">
       <el-form-item label="车牌">
-        <el-input v-model="query.plateNo" placeholder="车牌号" clearable style="width: 180px" @keyup.enter="load" />
+        <el-input v-model="query.plateNo" placeholder="车牌号" clearable style="width: 180px" @keyup.enter="search" />
       </el-form-item>
       <el-form-item label="停车场">
         <el-select v-model="query.areaId" placeholder="全部停车场" clearable style="width: 160px">
           <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="出场方式">
+        <el-select v-model="query.status" clearable placeholder="全部" style="width: 130px" @change="search">
+          <el-option label="正常出场" :value="1" />
+          <el-option label="手工出场" :value="2" />
         </el-select>
       </el-form-item>
       <el-form-item label="开始时间">
@@ -30,7 +36,7 @@
         />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="load">查询</el-button>
+        <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="reset">重置</el-button>
       </el-form-item>
     </el-form>
@@ -43,6 +49,12 @@
       <el-table-column prop="outTime" label="出场时间" />
       <el-table-column label="时长" min-width="145">
         <template #default="{ row }">{{ formatDuration(row.durationSeconds) }}</template>
+      </el-table-column>
+      <el-table-column label="出场方式" width="110">
+        <template #default="{ row }">
+          <el-tag v-if="row.status === 2" type="warning">手工出场</el-tag>
+          <span v-else>正常出场</span>
+        </template>
       </el-table-column>
       <el-table-column label="类型" width="80">
         <template #default="{ row }">
@@ -61,6 +73,9 @@
           <span style="color: #409eff; font-weight: bold">¥{{ Number(row.paidAmount || 0).toFixed(2) }}</span>
         </template>
       </el-table-column>
+      <el-table-column label="备注 / 出场原因" min-width="180">
+        <template #default="{ row }"><span style="white-space: pre-line">{{ row.remark || '-' }}</span></template>
+      </el-table-column>
     </el-table>
 
     <el-pagination
@@ -71,7 +86,7 @@
       :page-sizes="[10, 20, 50]"
       style="margin-top: 12px; justify-content: flex-end"
       @current-change="load"
-      @size-change="handleSizeChange"
+      @size-change="search"
     />
   </el-card>
 </template>
@@ -86,7 +101,7 @@ const records = ref([])
 const total = ref(0)
 const loading = ref(false)
 const areas = ref([])
-const query = reactive({ page: 1, size: 10, plateNo: '', areaId: '', startTime: '', endTime: '' })
+const query = reactive({ page: 1, size: 10, plateNo: '', areaId: '', status: null, startTime: '', endTime: '' })
 
 const loadAreas = async () => {
   areas.value = await getAreas()
@@ -107,7 +122,7 @@ const load = async () => {
   }
 }
 
-const handleSizeChange = () => {
+const search = () => {
   query.page = 1
   return load()
 }
@@ -116,6 +131,7 @@ const reset = () => {
   query.page = 1
   query.plateNo = ''
   query.areaId = ''
+  query.status = null
   query.startTime = ''
   query.endTime = ''
   load()

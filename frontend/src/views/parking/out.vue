@@ -6,18 +6,17 @@
           <span class="card-title">车辆出场结算</span>
         </template>
 
-        <el-form label-width="90px">
+        <el-form label-width="90px" @submit.prevent="onPreview">
           <el-form-item label="车牌号">
             <el-input
               v-model="plateNo"
               :disabled="settleLoading"
               placeholder="输入车牌查询在场车辆"
               size="large"
-              @keyup.enter="onPreview"
             />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :disabled="settleLoading" :loading="previewLoading" @click="onPreview">查询 / 试算</el-button>
+            <el-button type="primary" :disabled="settleLoading" :loading="previewLoading" native-type="submit">查询 / 试算</el-button>
           </el-form-item>
         </el-form>
 

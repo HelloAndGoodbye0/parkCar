@@ -44,6 +44,11 @@ function issue(ctx: Context) {
     409,
   )
   const plate_no = old ? old.plate_no : plate(b.plateNo)
+  check(
+    !db.one('SELECT 1 FROM blacklist WHERE deleted=0 AND status=1 AND plate_no=?', plate_no),
+    '黑名单车辆无法办理或续费月卡',
+    409,
+  )
   ctx.info = plate_no
   db.run(
     'UPDATE membership_card SET status=0 WHERE plate_no=? AND status=1 AND end_time<? AND deleted=0',

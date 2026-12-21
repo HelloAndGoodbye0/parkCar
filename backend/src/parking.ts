@@ -72,11 +72,17 @@ function duration(row: ParkingRecord, now: string) {
 }
 function records(ctx: Context, current: boolean) {
   const [where, args] = filters(ctx.q, { plateNo: 'r.plate_no', areaId: 'r.area_id' }, 'r.in_time')
+  let status = current ? 'r.status=0' : 'r.status IN (1,2)'
+  if (!current && ctx.q.status != null && ctx.q.status !== '') {
+    check(ctx.q.status === '1' || ctx.q.status === '2', '出场状态不合法')
+    status = 'r.status=?'
+    args.unshift(Number(ctx.q.status))
+  }
   const data = page<ParkingRecord>(
     ctx,
     'parking_record r',
-    `r.deleted=0 AND r.status=? AND ${scope(ctx.user, 'r.area_id')} AND ${where}`,
-    [current ? 0 : 1, ...args],
+    `r.deleted=0 AND ${status} AND ${scope(ctx.user, 'r.area_id')} AND ${where}`,
+    args,
     'r.*',
     'r.id DESC',
   )
@@ -98,8 +104,10 @@ function exit(ctx: Context, mode: 'preview' | 'manual' | 'settle') {
   ctx.info = plate_no
   const result = { plate_no, recordId: row.id, spaceNo: space?.space_no ?? '', outTime: now }
   const update: Values = { out_time: now, status: manual ? 2 : 1, operator_out: user.id }
-  if (manual) update.remark = str(b.remark)
-  else {
+  if (manual) {
+    const reason = str(b.remark, 200, true)
+    update.remark = [row.remark, '手工出场原因：' + reason].filter(Boolean).join('\n')
+  } else {
     const rule = activeRule(db, area_id)
     const member = card(db, plate_no, area_id, now)
     const { amount, feeItems } = calculate(row.in_time, now, rule, !!member)

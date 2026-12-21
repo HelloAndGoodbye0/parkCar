@@ -36,14 +36,17 @@ function saveUser({ db, b, p, user }: Context) {
   return { id: uid }
 }
 
+// A disabled area temporarily masks free spaces without changing their stored state.
+const spaceStatus = '(CASE WHEN a.status=0 AND s.status=0 THEN 2 ELSE s.status END)'
+
 function overview({ db, user, q }: Context) {
   const area = q.areaId ? id(q.areaId) : null
   const keys = ['total', 'free', 'occupied', 'disabled', 'maintaining'] as const
   type Totals = Record<(typeof keys)[number], number>
   const byArea = db.all<Totals & { area_id: number; area_name: string }>(
     `SELECT a.id area_id,a.name area_name,count(*) total,
-    sum(s.status=0 AND a.status=1) free,sum(s.status=1) occupied,
-    sum(s.status=2 OR (s.status=0 AND a.status=0)) disabled,sum(s.status=3) maintaining
+    sum(${spaceStatus}=0) free,sum(s.status=1) occupied,
+    sum(${spaceStatus}=2) disabled,sum(s.status=3) maintaining
     FROM parking_space s JOIN parking_area a ON s.area_id=a.id
     WHERE s.deleted=0 AND a.deleted=0 AND ${scope(user, 'a.id')} AND (? IS NULL OR a.id=?)
     GROUP BY a.id ORDER BY a.sort,a.id`,
@@ -171,13 +174,14 @@ export function management({ get, write }: Routes) {
     db.run('DELETE FROM sys_user_area WHERE area_id=?', area.id)
   })
   get('/spaces', (ctx) => {
-    const [where, args] = filters(ctx.q, { areaId: 's.area_id', type: 's.type', status: 's.status' })
+    const [where, args] = filters(ctx.q, { areaId: 's.area_id', type: 's.type', status: spaceStatus })
     return page(
       ctx,
       'parking_space s JOIN parking_area a ON s.area_id=a.id',
       `s.deleted=0 AND a.deleted=0 AND ${scope(ctx.user, 's.area_id')} AND ${where}`,
       args,
-      's.*,a.name area_name',
+      `s.id,s.area_id,s.space_no,s.type,s.remark,s.create_time,s.update_time,
+       s.status stored_status,${spaceStatus} status,a.name area_name,a.status area_status`,
       's.space_no',
     )
   })

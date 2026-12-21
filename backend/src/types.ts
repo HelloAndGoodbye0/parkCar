@@ -68,6 +68,7 @@ export interface OrderInput {
   remark: string | null
 }
 export interface ParkingRecord {
+  remark: string | null
   id: number
   plate_no: string
   space_id: number | null

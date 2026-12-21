@@ -10,9 +10,9 @@
         placeholder="按车牌查询"
         clearable
         style="width: 220px"
-        @keyup.enter="load"
+        @keyup.enter="search"
       />
-      <el-button type="primary" @click="load">查询</el-button>
+      <el-button type="primary" @click="search">查询</el-button>
       <el-button @click="reset">重置</el-button>
     </div>
 
@@ -47,7 +47,7 @@
       :page-sizes="[10, 20, 50]"
       style="margin-top: 12px; justify-content: flex-end"
       @current-change="load"
-      @size-change="handleSizeChange"
+      @size-change="search"
     />
   </el-card>
 </template>
@@ -77,7 +77,7 @@ const load = async () => {
   }
 }
 
-const handleSizeChange = () => {
+const search = () => {
   query.page = 1
   return load()
 }
@@ -93,13 +93,18 @@ const toOut = (plateNo) => {
 }
 
 const onManualOut = (row) => {
-  ElMessageBox.confirm(
+  ElMessageBox.prompt(
     `确定手工完结车辆 ${row.plateNo} 的在场记录吗？此操作不计费并直接释放车位。`,
     '手工出场',
-    { type: 'warning' }
+    {
+      type: 'warning',
+      inputType: 'textarea',
+      inputPlaceholder: '请填写手工出场原因（必填，最多 200 字）',
+      inputValidator: value => !!value?.trim() && value.length <= 200 || '请填写 1 至 200 字的出场原因'
+    }
   )
-    .then(async () => {
-      await manualOut(row.id, { remark: '手工出场' })
+    .then(async ({ value }) => {
+      await manualOut(row.id, { remark: value.trim() })
       ElMessage.success('已手工完结')
       load()
     })

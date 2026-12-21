@@ -1,7 +1,9 @@
 import type { Context, Query, Filter, Routes } from './types.ts'
 import { check, id, access, filters, scope, page, date } from './common.ts'
 
-const orders = 'billing_order o LEFT JOIN parking_area a ON o.area_id=a.id'
+const orders = `billing_order o LEFT JOIN parking_area a ON o.area_id=a.id
+  LEFT JOIN parking_record r ON r.id=o.record_id`
+const orderColumns = 'o.*,coalesce(r.area_name,a.name) area_name'
 function range(q: Query, column: string): Filter {
   const conditions = ['deleted=0'],
     args: (string | number | null)[] = []
@@ -31,13 +33,13 @@ export function reports({ get }: Routes) {
       orders,
       `o.deleted=0 AND (${scope(ctx.user, 'o.area_id')} OR (o.area_id IS NULL AND o.operator_id=${id(ctx.user.id)})) AND ${where}`,
       args,
-      'o.*,a.name area_name',
+      orderColumns,
       'o.id DESC',
     )
   })
   get('/orders/:no', ({ db, p, user }) => {
     const order = db.one<{ id: number; area_id: number | null; operator_id: number | null }>(
-      `SELECT o.*,a.name area_name FROM ${orders} WHERE o.order_no=? AND o.deleted=0`,
+      `SELECT ${orderColumns} FROM ${orders} WHERE o.order_no=? AND o.deleted=0`,
       p.no,
     )
     check(order, '订单不存在', 404)

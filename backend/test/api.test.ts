@@ -67,8 +67,33 @@ test('duplicate arrivals, amount confirmation, transaction rollback, release and
   assert.equal((await api('GET', '/reports/revenue')).byPayType.wechat, done.paidAmount)
   assert.equal((await api('GET', '/spaces/overview')).free, 60)
   const next = await api('POST', '/records/in', vehicle)
-  await api('POST', '/records/' + next.recordId + '/manual-out', {})
+  await api('POST', '/records/' + next.recordId + '/manual-out', { remark: '误入' })
   assert.equal((await api('GET', '/records/current')).total, 0)
+})
+test('manual exit requires a reason, retains notes and is searchable without an order', async (t) => {
+  const { api } = await fixture(t)
+  const entry = await api('POST', '/records/in', { ...vehicle, remark: '入口备注' })
+  const path = '/records/' + entry.recordId + '/manual-out'
+  await api('POST', path, { remark: '  ' }, 400)
+  assert.equal((await api('GET', '/records/current')).total, 1)
+  await api('POST', path, { remark: '误入' })
+  assert.equal((await api('GET', '/records')).total, 1)
+  assert.equal((await api('GET', '/records?status=1')).total, 0)
+  const history = await api('GET', '/records?status=2&areaId=1')
+  assert.equal(history.records[0].remark, '入口备注\n手工出场原因：误入')
+  assert.equal((await api('GET', '/orders')).total, 0)
+  assert.equal((await api('GET', '/spaces/overview')).free, 60)
+})
+test('blacklist blocks new cards and renewals without charging', async (t) => {
+  const { api } = await fixture(t)
+  const path = '/membership/cards'
+  const card = await api('POST', path, { ...monthly, ...vehicle })
+  await api('POST', '/blacklist', vehicle)
+  await api('POST', '/blacklist', { plateNo: 'BAN' })
+  await api('POST', path, { ...monthly, areaId: 1, plateNo: 'ban' }, 409)
+  await api('POST', path + '/' + card.cardId + '/renew', { ...monthly, expectedEndTime: card.endTime }, 409)
+  assert.equal((await api('GET', '/orders')).total, 1)
+  assert.equal((await api('GET', path)).records[0].endTime, card.endTime)
 })
 test('operator area scope, user roles, disabled users and revocation', async (t) => {
   const { api, login } = await fixture(t)
@@ -179,6 +204,15 @@ test('disabled areas retain capacity but have no available spaces', async (t) =>
   assert.equal(stats.total, 60)
   assert.equal(stats.free, 40)
   assert.equal(stats.disabled, 20)
+  assert.equal((await api('GET', '/spaces?status=0')).total, stats.free)
+  const disabled = await api('GET', '/spaces?status=2')
+  assert.equal(disabled.total, stats.disabled)
+  assert.equal(disabled.records[0].status, 2)
+  assert.equal(disabled.records[0].storedStatus, 0)
+  await api('PUT', '/spaces/1/status', { status: 2 })
+  await api('PUT', '/areas/1', { name: 'A区', status: 1 })
+  assert.equal((await api('GET', '/spaces?status=0')).total, 59)
+  assert.equal((await api('GET', '/spaces?status=2')).total, 1)
 })
 test('only unexpired memberships block area deletion', async (t) => {
   const { api, db } = await fixture(t)
@@ -198,6 +232,9 @@ test('completed records retain entry names after a space move and area rename', 
   await api('PUT', '/areas/1', { name: '新区' })
   const record = (await api('GET', '/records')).records[0]
   assert.equal(record.areaName, 'A区')
+  const order = (await api('GET', '/orders')).records[0]
+  assert.equal(order.areaName, record.areaName)
+  assert.equal((await api('GET', '/orders/' + order.orderNo)).order.areaName, record.areaName)
   assert.equal(record.spaceNo, entry.spaceNo)
 })
 test('area status, custom rules, atomic batch creation and soft deletion', async (t) => {
@@ -252,7 +289,7 @@ test('parallel API calls cannot allocate one plate twice, CSV and anonymous rout
   const settle = { recordId, expectedMemberFree: false, expectedAmount: 0, payType: 1 }
   const exits = await Promise.all([
     post('/records/out/settle', settle),
-    post('/records/' + recordId + '/manual-out', {}),
+    post('/records/' + recordId + '/manual-out', { remark: '误入' }),
   ])
   assert.deepEqual(exits.map((r) => r.statusCode).sort(), [200, 409])
   assert.equal(db.one('SELECT count(*) count FROM parking_space WHERE status=1')?.count, 0)
