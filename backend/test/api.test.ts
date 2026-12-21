@@ -279,6 +279,26 @@ test('batch accepts 5000 long Chinese numbers and locates the first row in area 
   assert.equal(page.records[0].id, result.ids[4999])
   await api('POST', '/spaces/batch', { areaId: 1, spaceNos: [...spaceNos, 'extra'] }, 400)
 })
+test('numbering varies the sequence before a fixed numeric suffix', async (t) => {
+  const { api } = await fixture(t)
+  const { id } = await api('POST', '/areas', { name: '地下二层' })
+  await api('POST', '/spaces/batch', { areaId: id, spaceNos: ['D-021-B2', 'D-022-B2'] })
+  const data = await api('GET', '/spaces/numbering?areaId=' + id)
+  assert.deepEqual([data.prefix, data.start, data.width, data.suffix], ['D-', 23, 3, '-B2'])
+})
+test('focus follows the first new space across page boundaries after concurrent changes', async (t) => {
+  const { api } = await fixture(t)
+  const batch = await api('POST', '/spaces/batch', { areaId: 1, spaceNos: ['A-022', 'A-021'] })
+  assert.equal(batch.firstId, batch.ids[1])
+  const path = '/spaces?areaId=1&page=2&size=20&focusId=' + batch.firstId
+  assert.equal((await api('GET', path)).current, 2)
+  await api('DELETE', '/spaces/1')
+  const updated = await api('GET', path)
+  assert.equal(updated.current, 1)
+  assert.equal(updated.records[19].id, batch.firstId)
+  await api('POST', '/spaces', { areaId: 1, spaceNo: 'A-000' })
+  assert.equal((await api('GET', path)).current, 2)
+})
 test('area status, custom rules, atomic batch creation and soft deletion', async (t) => {
   const { api } = await fixture(t)
   const rule = await api('POST', '/billing-rules', { name: '按次', ruleType: 1, firstHourFee: 3.25 })

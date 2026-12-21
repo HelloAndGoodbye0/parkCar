@@ -24,7 +24,14 @@
             <el-input-number v-model="form.start" :disabled="loading" :min="0" :max="9999999999" :precision="0" :controls="false" />
           </el-form-item>
           <el-form-item label="新增数量">
-            <el-input-number v-model="form.count" :min="1" :precision="0" controls-position="right" />
+            <el-input v-model="form.count" inputmode="numeric" class="quantity">
+              <template #prepend>
+                <el-button aria-label="减少数量" :disabled="!quantity || quantity <= 1" @click="form.count = String(quantity - 1)">−</el-button>
+              </template>
+              <template #append>
+                <el-button aria-label="增加数量" :disabled="!quantity || quantity >= 5000" @click="form.count = String(quantity + 1)">＋</el-button>
+              </template>
+            </el-input>
           </el-form-item>
         </div>
         <div class="digits">
@@ -38,7 +45,11 @@
         placeholder="粘贴 Excel 单元格，或用换行、逗号、制表符分隔编号" />
 
       <section class="preview" aria-live="polite">
-        <header><strong>编号预览</strong><span>共 {{ numbers.length }} 个</span></header>
+        <header>
+          <strong>编号预览</strong>
+          <span>共 {{ numbers.length }} 个</span>
+          <el-button v-if="form.areaId && ready" link type="primary" @click="suggest(false)">刷新编号</el-button>
+        </header>
         <div v-if="!form.areaId">选择停车场后自动检查编号</div>
         <div v-else-if="loading">正在获取编号…</div>
         <div v-else-if="!ready">编号加载失败 <el-button link type="primary" @click="suggest()">重试</el-button></div>
@@ -54,6 +65,9 @@
             <span class="bad">{{ conflicts.length }} 个重复，可新增 {{ valid.length }} 个</span>
             <el-checkbox v-model="skip">跳过重复编号</el-checkbox>
           </div>
+          <span v-else-if="mode === 'auto' && generated.skipped" class="good">
+            已跳过 {{ generated.skipped }} 个已有编号，补足至 {{ valid.length }} 个
+          </span>
           <span v-else class="good">✓ 编号可用，无重复</span>
         </template>
       </section>
@@ -83,7 +97,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { batchCreateSpace, getSpaceNumbering } from '@/api'
 
@@ -102,7 +116,7 @@ const saving = ref(false)
 const page = ref(1)
 const taken = ref(new Set())
 const defaults = () => ({
-  areaId: null, type: 0, prefix: '', start: 1, width: 3, count: 1,
+  areaId: null, type: 0, prefix: '', start: 1, width: 3, count: '1',
   suffix: '', exclude: '', noFour: false, remark: ''
 })
 const form = reactive(defaults())
@@ -117,7 +131,10 @@ async function suggest(reset = true) {
   try {
     const data = await getSpaceNumbering(form.areaId)
     if (id !== request) return
-    taken.value = new Set(data.taken.map(key))
+    const updated = new Set(data.taken.map(key))
+    if (updated.size !== taken.value.size || data.taken.some(no => !taken.value.has(key(no)))) {
+      taken.value = updated
+    }
     if (reset) Object.assign(form, { prefix: data.prefix, suffix: data.suffix, start: data.start, width: data.width })
     ready.value = true
   } catch {
@@ -126,6 +143,12 @@ async function suggest(reset = true) {
     if (id === request) loading.value = false
   }
 }
+
+function refreshOnFocus() {
+  if (visible.value && ready.value && !saving.value) suggest(false)
+}
+onMounted(() => window.addEventListener('focus', refreshOnFocus))
+onBeforeUnmount(() => window.removeEventListener('focus', refreshOnFocus))
 
 function open(areaId, type) {
   if (!props.areas.length) return ElMessage.warning('请先创建停车场')
@@ -158,12 +181,17 @@ watch(mode, value => {
   if (value === 'auto' && ready.value) advanceStart()
 })
 
+const quantity = computed(() => {
+  const n = Number(form.count)
+  return /^\d+$/.test(form.count) && n >= 1 && n <= 5000 ? n : 0
+})
 const generated = computed(() => {
   const list = []
   let next = form.start
-  if (mode.value !== 'auto' || next == null || !form.count || form.count > 5000) return { list, next }
+  let skipped = 0
+  if (mode.value !== 'auto' || next == null || !quantity.value) return { list, next, skipped }
   const omit = new Set(excluded.value.map(Number))
-  while (list.length < form.count && next <= 9999999999) {
+  while (list.length < quantity.value && next <= 9999999999) {
     const n = next++
     if (omit.has(n)) continue
     const digits = String(n)
@@ -173,17 +201,19 @@ const generated = computed(() => {
       next = (Math.floor(n / step) + 1) * step
       continue
     }
-    list.push(formatNumber(n))
+    const no = formatNumber(n)
+    if (taken.value.has(key(no))) skipped++
+    else list.push(no)
   }
-  return { list, next }
+  return { list, next, skipped }
 })
 const numbers = computed(() => mode.value === 'auto' ? generated.value.list : split(manual.value))
 const error = computed(() => {
   if (mode.value === 'auto') {
     if (excluded.value.some(n => !/^\d{1,10}$/.test(n))) return '跳过序号请填写整数，用逗号分隔'
-    if (form.count > 5000) return '单次最多新增 5000 个车位，请调整新增数量'
-    if (form.start == null || !form.count) return '请填写起始编号和数量'
-    if (numbers.value.length !== form.count) return '序号超出范围，请调整起始编号'
+    if (!quantity.value) return '新增数量必须为 1 至 5000 的正整数'
+    if (form.start == null) return '请填写起始编号'
+    if (numbers.value.length !== quantity.value) return '序号超出范围，请调整起始编号'
   }
   if (!numbers.value.length) return '请输入车位编号'
   if (numbers.value.length > 5000) return '每次最多新增 5000 个车位'
@@ -215,14 +245,22 @@ async function submit() {
   saving.value = true
   const spaceNos = valid.value.map(item => item.no)
   try {
-    const { count, ids, firstOffset } = await batchCreateSpace({ areaId: form.areaId, type: form.type, remark: form.remark, spaceNos })
+    // Do not silently create a different set if availability changed after preview.
+    await suggest(false)
+    if (!ready.value) return
+    if (spaceNos.length !== valid.value.length || valid.value.some((item, i) => item.no !== spaceNos[i])) {
+      ElMessage.warning('可用编号已变化，请核对新预览后再提交')
+      return
+    }
+    const { count, ids, firstOffset, firstId } = await batchCreateSpace({ areaId: form.areaId, type: form.type, remark: form.remark, spaceNos })
     ElMessage.success('成功新增 ' + count + ' 个车位')
-    emit('created', { areaId: form.areaId, ids, firstOffset })
+    emit('created', { areaId: form.areaId, ids, firstOffset, firstId })
     if (!keep.value) visible.value = false
     else {
+      const next = generated.value.next
       for (const no of spaceNos) taken.value.add(key(no))
       if (mode.value === 'manual') manual.value = ''
-      else if (generated.value.next <= 9999999999) form.start = generated.value.next
+      else if (next <= 9999999999) form.start = next
       else form.start = null
       if (mode.value === 'auto') advanceStart()
     }
@@ -238,6 +276,8 @@ async function submit() {
 .creator { max-height: 68vh; overflow-y: auto; padding: 0 6px 2px 2px; }
 .creator :deep(.el-form-item) { margin-bottom: 14px; }
 .creator :deep(.el-segmented) { width: 100%; margin-bottom: 16px; padding: 4px; }
+.quantity :deep(.el-input__inner) { text-align: center; }
+.quantity :deep(.el-button) { padding-inline: 9px; }
 .creator :deep(.el-input-number) { width: 100%; }
 .fields, .extras { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
 .extras { grid-template-columns: 1fr 1.5fr; margin-top: 12px; }

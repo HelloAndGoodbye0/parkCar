@@ -154,12 +154,13 @@ let loadId = 0
 let pendingScroll = false
 let creatorClosed = true
 
-const load = async (page = query.page) => {
+const load = async (page = query.page, focusId) => {
   const id = ++loadId
   loading.value = true
   try {
-    const [data, stats] = await Promise.all([getSpaces({ ...query, page }), getSpaceOverview()])
+    const [data, stats] = await Promise.all([getSpaces({ ...query, page, focusId }), getSpaceOverview()])
     if (id !== loadId) return
+    if (data.current > Math.max(1, data.pages)) return await load(Math.max(1, data.pages))
     records.value = data.records
     total.value = data.total
     query.page = data.current
@@ -191,12 +192,12 @@ async function scrollToCreated() {
   pendingScroll = false
 }
 
-async function locateCreated({ areaId, ids, firstOffset }) {
+async function locateCreated({ areaId, ids, firstOffset, firstId }) {
   Object.assign(query, { areaId, type: null, status: null })
   createdIds.value = new Set(ids)
   pendingScroll = true
   creatorClosed = false
-  await load(Math.floor(firstOffset / query.size) + 1)
+  await load(Math.floor(firstOffset / query.size) + 1, firstId)
   await scrollToCreated()
 }
 

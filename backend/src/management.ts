@@ -89,15 +89,20 @@ function numbering({ db, q }: Context) {
   const groups = new Map<string, { prefix: string; suffix: string; start: number; width: number; count: number }>()
   for (const row of rows) {
     if (row.area_id !== area.id) continue
-    const match = /^(.*?)(\d+)(\D*)$/.exec(row.space_no)
-    if (!match || match[2].length > 10) continue
-    const [, prefix, digits, suffix] = match
-    const key = JSON.stringify([numberKey(prefix), numberKey(suffix)])
-    const group = groups.get(key) || { prefix, suffix, start: 1, width: 1, count: 0 }
-    group.start = Math.max(group.start, Number(digits) + 1)
-    if (digits.startsWith('0')) group.width = Math.max(group.width, digits.length)
-    group.count++
-    groups.set(key, group)
+    // Only the candidate sequence varies within a group. Try the last run
+    // first so a single example still uses the previous numbering convention.
+    for (const match of [...row.space_no.matchAll(/\d+/g)].reverse()) {
+      const digits = match[0]
+      if (digits.length > 10) continue
+      const prefix = row.space_no.slice(0, match.index)
+      const suffix = row.space_no.slice(match.index + digits.length)
+      const key = JSON.stringify([numberKey(prefix), numberKey(suffix)])
+      const group = groups.get(key) || { prefix, suffix, start: 1, width: 1, count: 0 }
+      group.start = Math.max(group.start, Number(digits) + 1)
+      if (digits.startsWith('0')) group.width = Math.max(group.width, digits.length)
+      group.count++
+      groups.set(key, group)
+    }
   }
   const best = [...groups.values()].sort((a, b) => b.count - a.count)[0]
   const prefix = best?.prefix ?? (area.name.replace(/区$/, '').slice(0, 30) || area.name) + '-'
@@ -133,14 +138,13 @@ function saveSpace({ db, b, p }: Context, batch = false) {
   refresh(db, area_id)
   if (!batch) return { id: ids[0] }
   // The transaction owns this contiguous range of newly allocated row IDs.
-  const first = db.one<{ offset: number }>(
-    `SELECT count(*) AS offset FROM parking_space
-     WHERE deleted=0 AND area_id=? AND space_no < (
-       SELECT min(space_no) FROM parking_space WHERE id BETWEEN ? AND ?
-     )`,
+  const first = db.one<{ id: number; offset: number }>(
+    `SELECT f.id, (SELECT count(*) FROM parking_space
+      WHERE deleted=0 AND area_id=? AND space_no < f.space_no) AS offset
+     FROM (SELECT id, space_no FROM parking_space WHERE id BETWEEN ? AND ? ORDER BY space_no LIMIT 1) f`,
     area_id, ids[0], ids[ids.length - 1],
   )!
-  return { count: ids.length, ids, firstOffset: first.offset }
+  return { count: ids.length, ids, firstId: first.id, firstOffset: first.offset }
 }
 
 export function management({ get, write }: Routes) {
@@ -219,10 +223,25 @@ export function management({ get, write }: Routes) {
   })
   get('/spaces', (ctx) => {
     const [where, args] = filters(ctx.q, { areaId: 's.area_id', type: 's.type', status: spaceStatus })
+    const from = 'parking_space s JOIN parking_area a ON s.area_id=a.id'
+    const condition = `s.deleted=0 AND a.deleted=0 AND ${scope(ctx.user, 's.area_id')} AND ${where}`
+    let query = ctx.q
+    if (query.focusId) {
+      const size = int(query.size ?? 10, 1, 500)
+      const target = ctx.db.one<{ space_no: string }>(
+        `SELECT s.space_no FROM ${from} WHERE ${condition} AND s.id=?`, ...args, id(query.focusId),
+      )
+      if (target) {
+        const rank = ctx.db.one<{ n: number }>(
+          `SELECT count(*) n FROM ${from} WHERE ${condition} AND s.space_no<?`, ...args, target.space_no,
+        )!
+        query = { ...query, page: String(1 + Math.floor(rank.n / size)) }
+      }
+    }
     return page(
-      ctx,
-      'parking_space s JOIN parking_area a ON s.area_id=a.id',
-      `s.deleted=0 AND a.deleted=0 AND ${scope(ctx.user, 's.area_id')} AND ${where}`,
+      { ...ctx, q: query },
+      from,
+      condition,
       args,
       `s.id,s.area_id,s.space_no,s.type,s.remark,s.create_time,s.update_time,
        s.status stored_status,${spaceStatus} status,a.name area_name,a.status area_status`,
