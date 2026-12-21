@@ -1,13 +1,11 @@
 <template>
   <div>
-    <el-row :gutter="16">
-      <el-col :span="5" v-for="s in stats" :key="s.label">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-title">{{ s.label }}</div>
-          <div class="stat-value" :style="{ color: s.color }">{{ s.value }}</div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <div class="stats">
+      <el-card v-for="s in stats" :key="s.label" shadow="hover" class="stat-card">
+        <div class="stat-title">{{ s.label }}</div>
+        <div class="stat-value" :style="{ color: s.color }">{{ s.value }}</div>
+      </el-card>
+    </div>
 
     <el-card shadow="never" style="margin-top: 16px">
       <template #header>
@@ -29,8 +27,7 @@
               <el-option label="禁用" :value="2" />
               <el-option label="维护" :value="3" />
             </el-select>
-            <el-button v-if="userStore.isAdmin" type="primary" @click="openCreate">新增车位</el-button>
-            <el-button v-if="userStore.isAdmin" type="success" @click="openBatch">批量新增</el-button>
+            <el-button v-if="userStore.isAdmin" type="primary" @click="creator.open(query.areaId, query.type)">＋ 新增车位</el-button>
           </div>
         </div>
       </template>
@@ -76,7 +73,7 @@
     </el-card>
 
     <!-- 新增/编辑单个车位 -->
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑车位' : '新增车位'" width="460px">
+    <el-dialog v-model="dialogVisible" title="编辑车位" width="460px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="停车场" prop="areaId">
           <el-select v-model="form.areaId" :disabled="occupied" style="width: 100%">
@@ -104,36 +101,7 @@
       </template>
     </el-dialog>
 
-    <!-- 批量新增 -->
-    <el-dialog v-model="batchVisible" title="批量新增车位" width="520px">
-      <el-form label-width="80px">
-        <el-form-item label="停车场">
-          <el-select v-model="batchForm.areaId" style="width: 100%">
-            <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="类型">
-          <el-select v-model="batchForm.type" style="width: 100%">
-            <el-option label="普通" :value="0" />
-            <el-option label="充电" :value="1" />
-            <el-option label="无障碍" :value="2" />
-            <el-option label="VIP" :value="3" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="车位编号">
-          <el-input
-            v-model="batchForm.nos"
-            type="textarea"
-            :rows="5"
-            placeholder="每行一个编号，如：&#10;D-001&#10;D-002&#10;D-003"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="batchVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="onBatchSave">保存</el-button>
-      </template>
-    </el-dialog>
+    <SpaceCreator v-if="userStore.isAdmin" ref="creator" :areas="areas" @created="load" />
   </div>
 </template>
 
@@ -141,10 +109,11 @@
 defineOptions({ name: 'SpaceSpace' })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import SpaceCreator from './SpaceCreator.vue'
 import { useUserStore } from '@/stores/user'
 import {
   getSpaces, getSpaceOverview, getAreas,
-  createSpace, updateSpace, deleteSpace, changeSpaceStatus, batchCreateSpace
+  updateSpace, deleteSpace, changeSpaceStatus
 } from '@/api'
 
 const userStore = useUserStore()
@@ -154,13 +123,12 @@ const total = ref(0)
 const loading = ref(false)
 const saving = ref(false)
 const dialogVisible = ref(false)
-const batchVisible = ref(false)
+const creator = ref()
 const overview = ref({})
 const formRef = ref()
 
 const query = reactive({ page: 1, size: 20, areaId: null, type: null, status: null })
 const form = reactive({ id: null, areaId: null, spaceNo: '', type: 0, remark: '' })
-const batchForm = reactive({ areaId: null, type: 0, nos: '' })
 
 const rules = {
   areaId: [{ required: true, message: '请选择停车场', trigger: 'change' }],
@@ -192,12 +160,6 @@ const load = async () => {
 }
 
 const occupied = ref(false)
-const openCreate = () => {
-  occupied.value = false
-  Object.assign(form, { id: null, areaId: null, spaceNo: '', type: 0, remark: '' })
-  dialogVisible.value = true
-}
-
 const openEdit = (row) => {
   occupied.value = row.status === 1
   Object.assign(form, { id: row.id, areaId: row.areaId, spaceNo: row.spaceNo, type: row.type, remark: row.remark })
@@ -208,42 +170,9 @@ const onSave = async () => {
   await formRef.value.validate()
   saving.value = true
   try {
-    if (form.id) {
-      await updateSpace(form.id, form)
-      ElMessage.success('修改成功')
-    } else {
-      await createSpace(form)
-      ElMessage.success('新增成功')
-    }
+    await updateSpace(form.id, form)
+    ElMessage.success('修改成功')
     dialogVisible.value = false
-    load()
-  } finally {
-    saving.value = false
-  }
-}
-
-const openBatch = () => {
-  batchForm.areaId = null
-  batchForm.type = 0
-  batchForm.nos = ''
-  batchVisible.value = true
-}
-
-const onBatchSave = async () => {
-  if (!batchForm.areaId) {
-    ElMessage.warning('请选择停车场')
-    return
-  }
-  const nos = batchForm.nos.split('\n').map((s) => s.trim()).filter(Boolean)
-  if (!nos.length) {
-    ElMessage.warning('请输入车位编号')
-    return
-  }
-  saving.value = true
-  try {
-    await batchCreateSpace({ areaId: batchForm.areaId, spaceNos: nos, type: batchForm.type })
-    ElMessage.success(`成功新增 ${nos.length} 个车位`)
-    batchVisible.value = false
     load()
   } finally {
     saving.value = false
@@ -273,6 +202,17 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .stats { gap: 4px; }
+  .stats :deep(.el-card__body) { padding: 10px 0; }
+  .stats .stat-value { font-size: 19px; }
+}
+
 .stat-card {
   text-align: center;
 }

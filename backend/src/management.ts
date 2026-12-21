@@ -77,6 +77,39 @@ function refresh(db: Store, area: number) {
     area,
   )
 }
+// Match the ASCII case folding of SQLite NOCASE.
+const numberKey = (value: string) => value.replace(/[a-z]/g, c => c.toUpperCase())
+
+function numbering({ db, q }: Context) {
+  const area = entity(db, 'parking_area', q.areaId)
+  const rows = db.all<{ area_id: number; space_no: string }>(
+    'SELECT area_id, space_no FROM parking_space WHERE deleted=0 ORDER BY id DESC',
+  )
+  // Prefer the most common sequence in this area. Newest wins a tie.
+  const groups = new Map<string, { prefix: string; start: number; width: number; count: number }>()
+  for (const row of rows) {
+    if (row.area_id !== area.id) continue
+    const match = /^(.*?)(\d+)$/.exec(row.space_no)
+    if (!match || match[2].length > 9) continue
+    const [, prefix, digits] = match
+    const key = numberKey(prefix)
+    const group = groups.get(key) || { prefix, start: 1, width: 1, count: 0 }
+    group.start = Math.max(group.start, Number(digits) + 1)
+    if (digits.startsWith('0')) group.width = Math.max(group.width, digits.length)
+    group.count++
+    groups.set(key, group)
+  }
+  const best = [...groups.values()].sort((a, b) => b.count - a.count)[0]
+  const prefix = best?.prefix ?? (area.name.replace(/区$/, '').slice(0, 30) || area.name) + '-'
+  const width = best?.width ?? 3
+  const taken = rows.map(row => row.space_no)
+  const keys = new Set(taken.map(numberKey))
+  const base = numberKey(prefix)
+  let start = best?.start ?? 1
+  while (keys.has(base + String(start).padStart(width, '0'))) start++
+  return { prefix, start, width, taken }
+}
+
 function saveSpace({ db, b, p }: Context, batch = false) {
   const area_id = entity(db, 'parking_area', b.areaId).id
   const type = int(b.type ?? 0, 0, 3),
@@ -185,6 +218,7 @@ export function management({ get, write }: Routes) {
       's.space_no',
     )
   })
+  get('/spaces/numbering', numbering, true)
   get('/spaces/overview', overview)
   get('/reports/occupancy', overview, true)
   write('POST', '/spaces', space, '新增车位', saveSpace)

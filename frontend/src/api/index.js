@@ -25,7 +25,7 @@ export const deleteArea = (id) => request.delete(`/areas/${id}`)
 // 车位
 export const getSpaces = (params) => request.get('/spaces', { params })
 export const getSpaceOverview = () => request.get('/spaces/overview')
-export const createSpace = (data) => request.post('/spaces', data)
+export const getSpaceNumbering = (areaId) => request.get('/spaces/numbering', { params: { areaId } })
 export const batchCreateSpace = (data) => request.post('/spaces/batch', data)
 export const updateSpace = (id, data) => request.put(`/spaces/${id}`, data)
 export const deleteSpace = (id) => request.delete(`/spaces/${id}`)
