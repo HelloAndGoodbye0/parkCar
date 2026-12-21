@@ -12,16 +12,16 @@
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
           <span class="card-title">车位列表</span>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
-            <el-select v-model="query.areaId" placeholder="全部停车场" clearable style="width: 130px" @change="load">
+            <el-select v-model="query.areaId" placeholder="全部停车场" clearable style="width: 130px" @change="filterSpaces">
               <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
-            <el-select v-model="query.type" placeholder="全部类型" clearable style="width: 130px" @change="load">
+            <el-select v-model="query.type" placeholder="全部类型" clearable style="width: 130px" @change="filterSpaces">
               <el-option label="普通" :value="0" />
               <el-option label="充电" :value="1" />
               <el-option label="无障碍" :value="2" />
               <el-option label="VIP" :value="3" />
             </el-select>
-            <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px" @change="load">
+            <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px" @change="filterSpaces">
               <el-option label="空闲" :value="0" />
               <el-option label="占用" :value="1" />
               <el-option label="禁用" :value="2" />
@@ -32,7 +32,7 @@
         </div>
       </template>
 
-      <el-table :data="records" v-loading="loading">
+      <el-table ref="table" :data="records" v-loading="loading" :row-class-name="rowClass">
         <el-table-column prop="spaceNo" label="车位编号" width="110" />
         <el-table-column prop="areaName" label="停车场" width="100" />
         <el-table-column label="类型" width="90">
@@ -63,12 +63,12 @@
       </el-table>
 
       <el-pagination
-        v-model:current-page="query.page"
+        :current-page="query.page"
         :page-size="query.size"
         :total="total"
         layout="total, prev, pager, next"
         style="margin-top: 12px; justify-content: flex-end"
-        @current-change="load"
+        @current-change="changePage"
       />
     </el-card>
 
@@ -101,13 +101,13 @@
       </template>
     </el-dialog>
 
-    <SpaceCreator v-if="userStore.isAdmin" ref="creator" :areas="areas" @created="load" />
+    <SpaceCreator v-if="userStore.isAdmin" ref="creator" :areas="areas" @created="locateCreated" @closed="onCreatorClosed" />
   </div>
 </template>
 
 <script setup>
 defineOptions({ name: 'SpaceSpace' })
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import SpaceCreator from './SpaceCreator.vue'
 import { useUserStore } from '@/stores/user'
@@ -147,16 +147,57 @@ const typeText = (t) => ({ 0: '普通', 1: '充电', 2: '无障碍', 3: 'VIP' }[
 const statusText = (s) => ({ 0: '空闲', 1: '占用', 2: '禁用', 3: '维护' }[s] || '-')
 const statusTag = (s) => ({ 0: 'success', 1: 'warning', 2: 'info', 3: 'danger' }[s] || 'info')
 
-const load = async () => {
+const table = ref()
+const createdIds = ref(new Set())
+const rowClass = ({ row }) => createdIds.value.has(row.id) ? 'created-space' : ''
+let loadId = 0
+let pendingScroll = false
+let creatorClosed = true
+
+const load = async (page = query.page) => {
+  const id = ++loadId
   loading.value = true
   try {
-    const data = await getSpaces(query)
+    const [data, stats] = await Promise.all([getSpaces({ ...query, page }), getSpaceOverview()])
+    if (id !== loadId) return
     records.value = data.records
     total.value = data.total
-    overview.value = await getSpaceOverview()
+    query.page = data.current
+    overview.value = stats
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
+}
+
+function changePage(page) {
+  if (page !== query.page) load(page)
+}
+
+function filterSpaces() {
+  createdIds.value = new Set()
+  load(1)
+}
+
+function onCreatorClosed() {
+  creatorClosed = true
+  scrollToCreated()
+}
+
+async function scrollToCreated() {
+  await nextTick()
+  if (!pendingScroll || loading.value || !creatorClosed) return
+  const row = table.value?.$el.querySelector('.created-space')
+  row?.scrollIntoView({ block: 'nearest' })
+  pendingScroll = false
+}
+
+async function locateCreated({ areaId, ids, firstOffset }) {
+  Object.assign(query, { areaId, type: null, status: null })
+  createdIds.value = new Set(ids)
+  pendingScroll = true
+  creatorClosed = false
+  await load(Math.floor(firstOffset / query.size) + 1)
+  await scrollToCreated()
 }
 
 const occupied = ref(false)
@@ -202,6 +243,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+:deep(.created-space) {
+  --el-table-tr-bg-color: var(--el-color-success-light-9);
+}
+:deep(.created-space td:first-child) {
+  box-shadow: inset 3px 0 var(--el-color-success);
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

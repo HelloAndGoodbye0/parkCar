@@ -86,14 +86,14 @@ function numbering({ db, q }: Context) {
     'SELECT area_id, space_no FROM parking_space WHERE deleted=0 ORDER BY id DESC',
   )
   // Prefer the most common sequence in this area. Newest wins a tie.
-  const groups = new Map<string, { prefix: string; start: number; width: number; count: number }>()
+  const groups = new Map<string, { prefix: string; suffix: string; start: number; width: number; count: number }>()
   for (const row of rows) {
     if (row.area_id !== area.id) continue
-    const match = /^(.*?)(\d+)$/.exec(row.space_no)
-    if (!match || match[2].length > 9) continue
-    const [, prefix, digits] = match
-    const key = numberKey(prefix)
-    const group = groups.get(key) || { prefix, start: 1, width: 1, count: 0 }
+    const match = /^(.*?)(\d+)(\D*)$/.exec(row.space_no)
+    if (!match || match[2].length > 10) continue
+    const [, prefix, digits, suffix] = match
+    const key = JSON.stringify([numberKey(prefix), numberKey(suffix)])
+    const group = groups.get(key) || { prefix, suffix, start: 1, width: 1, count: 0 }
     group.start = Math.max(group.start, Number(digits) + 1)
     if (digits.startsWith('0')) group.width = Math.max(group.width, digits.length)
     group.count++
@@ -101,13 +101,15 @@ function numbering({ db, q }: Context) {
   }
   const best = [...groups.values()].sort((a, b) => b.count - a.count)[0]
   const prefix = best?.prefix ?? (area.name.replace(/区$/, '').slice(0, 30) || area.name) + '-'
+  const suffix = best?.suffix ?? ''
   const width = best?.width ?? 3
   const taken = rows.map(row => row.space_no)
   const keys = new Set(taken.map(numberKey))
   const base = numberKey(prefix)
   let start = best?.start ?? 1
-  while (keys.has(base + String(start).padStart(width, '0'))) start++
-  return { prefix, start, width, taken }
+  const tail = numberKey(suffix)
+  while (start <= 9999999999 && keys.has(base + String(start).padStart(width, '0') + tail)) start++
+  return { prefix, suffix, start: start <= 9999999999 ? start : null, width, taken }
 }
 
 function saveSpace({ db, b, p }: Context, batch = false) {
@@ -116,7 +118,7 @@ function saveSpace({ db, b, p }: Context, batch = false) {
     remark = str(b.remark)
   const numbers = batch ? b.spaceNos : [b.spaceNo]
   check(Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 5000, '请提供1至5000个车位编号')
-  const ids = []
+  const ids: number[] = []
   for (const number of numbers) {
     const data = { area_id, type, remark, space_no: str(number, 50, true) }
     if (p.id) {
@@ -129,7 +131,16 @@ function saveSpace({ db, b, p }: Context, batch = false) {
     } else ids.push(db.insert('parking_space', data))
   }
   refresh(db, area_id)
-  return batch ? { count: ids.length } : { id: ids[0] }
+  if (!batch) return { id: ids[0] }
+  // The transaction owns this contiguous range of newly allocated row IDs.
+  const first = db.one<{ offset: number }>(
+    `SELECT count(*) AS offset FROM parking_space
+     WHERE deleted=0 AND area_id=? AND space_no < (
+       SELECT min(space_no) FROM parking_space WHERE id BETWEEN ? AND ?
+     )`,
+    area_id, ids[0], ids[ids.length - 1],
+  )!
+  return { count: ids.length, ids, firstOffset: first.offset }
 }
 
 export function management({ get, write }: Routes) {

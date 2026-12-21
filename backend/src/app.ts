@@ -90,6 +90,7 @@ export function createApp({ file, logger = false }: { file?: string; logger?: bo
     app.route<{ Body: Body; Querystring: Query; Params: Record<string, string> }>({
       method,
       url: '/api' + url,
+      ...(method === 'POST' && url === '/spaces/batch' ? { bodyLimit: 1024 * 1024 } : {}),
       handler: async (req, reply) => {
         const execute = () => {
           const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1]

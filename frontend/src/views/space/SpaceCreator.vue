@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" title="新增车位" width="min(610px, 94vw)" top="6vh"
-    :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" destroy-on-close>
+    :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" destroy-on-close @closed="emit('closed')">
     <el-form class="creator" label-position="top" :disabled="saving" @submit.prevent>
       <el-form-item label="所属停车场">
         <el-select v-model="form.areaId" placeholder="请选择停车场" @change="suggest()">
@@ -24,7 +24,7 @@
             <el-input-number v-model="form.start" :disabled="loading" :min="0" :max="9999999999" :precision="0" :controls="false" />
           </el-form-item>
           <el-form-item label="新增数量">
-            <el-input-number v-model="form.count" :min="1" :max="5000" :precision="0" controls-position="right" />
+            <el-input-number v-model="form.count" :min="1" :precision="0" controls-position="right" />
           </el-form-item>
         </div>
         <div class="digits">
@@ -88,7 +88,7 @@ import { ElMessage } from 'element-plus'
 import { batchCreateSpace, getSpaceNumbering } from '@/api'
 
 const props = defineProps({ areas: { type: Array, required: true } })
-const emit = defineEmits(['created'])
+const emit = defineEmits(['created', 'closed'])
 const types = ['普通', '充电', '无障碍', 'VIP']
 const modes = [{ label: '自动生成', value: 'auto' }, { label: '手动输入', value: 'manual' }]
 const visible = ref(false)
@@ -118,7 +118,7 @@ async function suggest(reset = true) {
     const data = await getSpaceNumbering(form.areaId)
     if (id !== request) return
     taken.value = new Set(data.taken.map(key))
-    if (reset) Object.assign(form, { prefix: data.prefix, start: data.start, width: data.width })
+    if (reset) Object.assign(form, { prefix: data.prefix, suffix: data.suffix, start: data.start, width: data.width })
     ready.value = true
   } catch {
     // The request interceptor displays the error. Keep the form available for retry.
@@ -143,10 +143,25 @@ function open(areaId, type) {
 defineExpose({ open })
 
 const excluded = computed(() => split(form.exclude))
+function formatNumber(n) {
+  return (form.prefix + String(n).padStart(form.width, '0') + form.suffix).trim()
+}
+
+function advanceStart() {
+  let next = form.start
+  if (next == null) return
+  while (next <= 9999999999 && taken.value.has(key(formatNumber(next)))) next++
+  form.start = next <= 9999999999 ? next : null
+}
+
+watch(mode, value => {
+  if (value === 'auto' && ready.value) advanceStart()
+})
+
 const generated = computed(() => {
   const list = []
   let next = form.start
-  if (mode.value !== 'auto' || next == null || !form.count) return { list, next }
+  if (mode.value !== 'auto' || next == null || !form.count || form.count > 5000) return { list, next }
   const omit = new Set(excluded.value.map(Number))
   while (list.length < form.count && next <= 9999999999) {
     const n = next++
@@ -158,7 +173,7 @@ const generated = computed(() => {
       next = (Math.floor(n / step) + 1) * step
       continue
     }
-    list.push((form.prefix + String(n).padStart(form.width, '0') + form.suffix).trim())
+    list.push(formatNumber(n))
   }
   return { list, next }
 })
@@ -166,6 +181,7 @@ const numbers = computed(() => mode.value === 'auto' ? generated.value.list : sp
 const error = computed(() => {
   if (mode.value === 'auto') {
     if (excluded.value.some(n => !/^\d{1,10}$/.test(n))) return '跳过序号请填写整数，用逗号分隔'
+    if (form.count > 5000) return '单次最多新增 5000 个车位，请调整新增数量'
     if (form.start == null || !form.count) return '请填写起始编号和数量'
     if (numbers.value.length !== form.count) return '序号超出范围，请调整起始编号'
   }
@@ -199,15 +215,16 @@ async function submit() {
   saving.value = true
   const spaceNos = valid.value.map(item => item.no)
   try {
-    const { count } = await batchCreateSpace({ areaId: form.areaId, type: form.type, remark: form.remark, spaceNos })
+    const { count, ids, firstOffset } = await batchCreateSpace({ areaId: form.areaId, type: form.type, remark: form.remark, spaceNos })
     ElMessage.success('成功新增 ' + count + ' 个车位')
-    emit('created')
+    emit('created', { areaId: form.areaId, ids, firstOffset })
     if (!keep.value) visible.value = false
     else {
       for (const no of spaceNos) taken.value.add(key(no))
       if (mode.value === 'manual') manual.value = ''
       else if (generated.value.next <= 9999999999) form.start = generated.value.next
       else form.start = null
+      if (mode.value === 'auto') advanceStart()
     }
   } catch (e) {
     if (e.response?.status === 409) await suggest(false)
