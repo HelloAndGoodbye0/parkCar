@@ -16,6 +16,7 @@ function migrate(db: Store) {
   const sql = ['SET time_zone="+08:00"', 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY']
   for (const { name } of tables) {
     const cols = db.all<{ name: string }>('PRAGMA table_info(' + name + ')').map((c) => c.name)
+      .filter((column) => name !== 'parking_record' || !['space_no', 'area_name'].includes(column))
     const fields = cols.map((k) => "'" + k + "'," + (money.has(k) ? 'ROUND(' + k + '*100)' : k))
     sql.push(`SELECT '${name}',JSON_OBJECT(${fields}) FROM ${name} ORDER BY id`)
   }
@@ -41,6 +42,9 @@ function migrate(db: Store) {
     if (name === 'membership_card' && row.status === 1 && row.end_time < now) row.status = 0
     db.insert(name, row)
   }
+  db.run(`UPDATE parking_record SET
+    space_no=(SELECT space_no FROM parking_space WHERE id=parking_record.space_id),
+    area_name=(SELECT name FROM parking_area WHERE id=parking_record.area_id)`)
   if (
     !db.one(
       "SELECT 1 FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.id JOIN sys_role r ON r.id=ur.role_id WHERE u.deleted=0 AND u.status=1 AND r.code='ADMIN'",

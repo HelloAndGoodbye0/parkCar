@@ -210,36 +210,16 @@ test('parallel API calls cannot allocate one plate twice, CSV and anonymous rout
   assert.equal((await app.inject({ url: '/health' })).statusCode, 200)
 })
 
-test('v1 upgrade backfills existing parking records exactly once', async (t) => {
+test('schema creates snapshot columns directly without a database version', async () => {
   const { DatabaseSync } = await import('node:sqlite')
-  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const dir = mkdtempSync(join(tmpdir(), 'parkcar-upgrade-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const file = join(dir, 'old.sqlite')
-  const old = new DatabaseSync(file)
+  const { readFileSync } = await import('node:fs')
+  const db = new DatabaseSync(':memory:')
   try {
-    old.exec(readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8'))
-    old.exec(`
-      INSERT INTO parking_area(id,name) VALUES(1,'原区');
-      INSERT INTO parking_space(id,area_id,space_no) VALUES(1,1,'A1');
-      INSERT INTO parking_record(plate_no,area_id,space_id,in_time) VALUES('TEST',1,1,'2026-01-01 00:00:00');
-    `)
+    db.exec(readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8'))
+    db.prepare('SELECT space_no, area_name FROM parking_record')
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 0)
   } finally {
-    old.close()
-  }
-  for (let i = 0; i < 2; i++) {
-    const app = createApp({ file })
-    try {
-      assert.equal(app.store.one('PRAGMA user_version')?.user_version, 2)
-      const record = app.store.one('SELECT * FROM parking_record')
-      assert.equal(record?.space_no, 'A1')
-      assert.equal(record?.area_name, '原区')
-      app.store.run("UPDATE parking_area SET name='新区'")
-    } finally {
-      await app.close()
-    }
+    db.close()
   }
 })
 

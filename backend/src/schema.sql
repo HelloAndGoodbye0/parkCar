@@ -87,6 +87,8 @@ CREATE TABLE parking_record (
   id INTEGER PRIMARY KEY,
   plate_no TEXT NOT NULL COLLATE NOCASE,
   space_id INTEGER,
+  space_no TEXT,
+  area_name TEXT,
   area_id INTEGER,
   in_time TEXT NOT NULL,
   out_time TEXT,
@@ -218,4 +220,3 @@ CREATE INDEX paid ON billing_order(pay_time,area_id);
 CREATE INDEX arrivals ON parking_record(status,in_time);
 CREATE INDEX departures ON parking_record(out_time);
 CREATE INDEX log_time ON operation_log(create_time);
-PRAGMA user_version=1;

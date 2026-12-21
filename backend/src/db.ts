@@ -36,23 +36,13 @@ export function openStore(file = defaultFile, init: (store: Store) => void = see
   const store = createStore(db)
   try {
     store.transaction(() => {
-      const version = store.one('PRAGMA user_version')?.user_version
-      if (!version) {
+      if (!store.one("SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")) {
         db.exec(readFileSync(new URL('schema.sql', import.meta.url), 'utf8'))
         init(store)
+      } else {
+        // Verify the required columns without modifying an existing database.
+        db.prepare('SELECT space_no, area_name FROM parking_record LIMIT 0')
       }
-
-      // Fresh databases and legacy MySQL imports start with the same v1 schema.
-      if (!version || version === 1) {
-        db.exec(`
-          ALTER TABLE parking_record ADD COLUMN space_no TEXT;
-          ALTER TABLE parking_record ADD COLUMN area_name TEXT;
-          UPDATE parking_record SET
-            space_no=(SELECT space_no FROM parking_space WHERE id=parking_record.space_id),
-            area_name=(SELECT name FROM parking_area WHERE id=parking_record.area_id);
-          PRAGMA user_version=2;
-        `)
-      } else if (version !== 2) throw new Error('Unsupported database version: ' + version)
     })
     return store
   } catch (e) {
