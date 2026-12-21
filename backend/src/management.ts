@@ -1,14 +1,16 @@
+import type { Account, Context, Routes } from './types.ts'
+import type { Store } from './db.ts'
 import bcrypt from 'bcryptjs'
-import { profile, check, str, id, int, plate, page, filters, scope, entity } from './common.js'
+import { profile, check, str, id, int, plate, page, filters, scope, entity } from './common.ts'
 
-function hash(password) {
+function hash(password: unknown) {
   check(
     typeof password === 'string' && password.length >= 6 && Buffer.byteLength(password) <= 72,
     '密码至少6位，最多72字节',
   )
   return bcrypt.hashSync(password, 10)
 }
-function saveUser({ db, b, p, user }) {
+function saveUser({ db, b, p, user }: Context) {
   check(Array.isArray(b.roleIds) && b.roleIds.length, '请选择角色')
   check(b.areaIds == null || Array.isArray(b.areaIds))
   const roles = [...new Set(b.roleIds.map(id))]
@@ -34,9 +36,11 @@ function saveUser({ db, b, p, user }) {
   return { id: uid }
 }
 
-function overview({ db, user, q }) {
+function overview({ db, user, q }: Context) {
   const area = q.areaId ? id(q.areaId) : null
-  const byArea = db.all(
+  const keys = ['total', 'free', 'occupied', 'disabled', 'maintaining'] as const
+  type Totals = Record<(typeof keys)[number], number>
+  const byArea = db.all<Totals & { area_id: number; area_name: string }>(
     `SELECT a.id area_id,a.name area_name,count(*) total,
     sum(s.status=0) free,sum(s.status=1) occupied,sum(s.status=2) disabled,sum(s.status=3) maintaining
     FROM parking_space s JOIN parking_area a ON s.area_id=a.id
@@ -45,13 +49,12 @@ function overview({ db, user, q }) {
     area,
     area,
   )
-  const result = { byArea }
-  for (const key of ['total', 'free', 'occupied', 'disabled', 'maintaining'])
-    result[key] = byArea.reduce((sum, r) => sum + r[key], 0)
+  const result = { byArea, total: 0, free: 0, occupied: 0, disabled: 0, maintaining: 0, occupancyRate: 0 }
+  for (const key of keys) result[key] = byArea.reduce((sum, r) => sum + r[key], 0)
   result.occupancyRate = result.total ? result.occupied / result.total : 0
   return result
 }
-function saveArea({ db, b, p }) {
+function saveArea({ db, b, p }: Context) {
   const rule = b.billingRuleId == null ? null : entity(db, 'billing_rule', b.billingRuleId).id
   const data = {
     name: str(b.name, 60, true),
@@ -63,14 +66,14 @@ function saveArea({ db, b, p }) {
   if (!p.id) return { id: db.insert('parking_area', data) }
   db.update('parking_area', entity(db, 'parking_area', p.id).id, data)
 }
-function refresh(db, area) {
+function refresh(db: Store, area: number) {
   db.run(
     'UPDATE parking_area SET space_count=(SELECT count(*) FROM parking_space WHERE area_id=? AND deleted=0) WHERE id=?',
     area,
     area,
   )
 }
-function saveSpace({ db, b, p }, batch = false) {
+function saveSpace({ db, b, p }: Context, batch = false) {
   const area_id = entity(db, 'parking_area', b.areaId).id
   const type = int(b.type ?? 0, 0, 3),
     remark = str(b.remark)
@@ -91,7 +94,7 @@ function saveSpace({ db, b, p }, batch = false) {
   return batch ? { count: ids.length } : { id: ids[0] }
 }
 
-export function management({ get, write }) {
+export function management({ get, write }: Routes) {
   const sys = '系统管理',
     space = '车位管理'
   get('/users/roles', ({ db }) => db.all('SELECT * FROM sys_role WHERE deleted=0'), true)
@@ -101,14 +104,13 @@ export function management({ get, write }) {
       const { db, q } = ctx
       const [where, args] = filters(q, { status: 'status' })
       const keyword = str(q.keyword) || ''
-      const result = page(
+      const result = page<Account>(
         ctx,
         'sys_user',
         where + " AND deleted=0 AND (instr(username,?) OR instr(coalesce(real_name,''),?))",
         [...args, keyword, keyword],
       )
-      result.records = result.records.map((row) => profile(db, row))
-      return result
+      return { ...result, records: result.records.map((row) => profile(db, row)) }
     },
     true,
   )
@@ -118,7 +120,7 @@ export function management({ get, write }) {
     ['PUT', '/status', '修改用户状态'],
     ['DELETE', '', '删除用户'],
     ['PUT', '/password', '重置密码'],
-  ]) {
+  ] as const) {
     write(method, '/users/:id' + path, sys, label, ({ db, p, b, user }) => {
       const uid = entity(db, 'sys_user', p.id).id
       check(path === '/password' || uid !== user.id, '不能停用或删除自己')
@@ -187,8 +189,9 @@ export function management({ get, write }) {
       ({ db, p, b }) => {
         const row = entity(db, 'parking_space', p.id)
         check(row.status !== 1, '车位被占用', 409)
-        if (!remove) check([0, 2, 3].includes(b.status), '车位状态不合法')
-        db.update('parking_space', row.id, remove ? { deleted: 1 } : { status: b.status })
+        const status = remove ? 0 : b.status
+        check(typeof status === 'number' && [0, 2, 3].includes(status), '车位状态不合法')
+        db.update('parking_space', row.id, remove ? { deleted: 1 } : { status })
         if (remove) refresh(db, row.area_id)
       },
     )

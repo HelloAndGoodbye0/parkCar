@@ -1,8 +1,9 @@
-import { check, int, id, cents, plate, str, date, entity, access, scope, page, filters } from './common.js'
-import { stamp, millis } from './db.js'
-import { order } from './billing.js'
+import type { Context, Routes, Tables } from './types.ts'
+import { check, int, id, cents, plate, str, date, entity, access, scope, page, filters } from './common.ts'
+import { stamp, millis } from './db.ts'
+import { order } from './billing.ts'
 
-function savePackage({ db, b, p }) {
+function savePackage({ db, b, p }: Context) {
   const start_time = date(b.startTime),
     end_time = date(b.endTime)
   check(!start_time || !end_time || end_time > start_time, '活动结束时间应晚于开始时间')
@@ -22,9 +23,9 @@ const available = 'status=1 AND (start_time IS NULL OR start_time<=?) AND (end_t
 const cards = `membership_card c LEFT JOIN parking_area a ON a.id=c.area_id
   LEFT JOIN membership_package m ON m.id=c.package_id`
 const columns = "c.*,coalesce(a.name,'全场通用') area_name,m.name package_name"
-function issue(ctx) {
+function issue(ctx: Context) {
   const { db, user, b, p, now } = ctx
-  const pkg = db.one(
+  const pkg = db.one<Tables['membership_package']>(
     'SELECT * FROM membership_package WHERE id=? AND deleted=0 AND ' + available,
     id(b.packageId),
     now,
@@ -83,7 +84,7 @@ function issue(ctx) {
   }
 }
 
-export function membership({ get, write }) {
+export function membership({ get, write }: Routes) {
   const packages = '/membership/packages',
     path = '/membership/cards',
     label = '会员月卡'
@@ -111,7 +112,7 @@ export function membership({ get, write }) {
       condition += ' AND (CASE WHEN c.status=1 AND c.end_time<? THEN 0 ELSE c.status END)=?'
       args.push(now, int(q.status, 0, 2))
     }
-    const result = page(ctx, cards, condition, args, columns, 'c.id DESC')
+    const result = page<Tables['membership_card']>(ctx, cards, condition, args, columns, 'c.id DESC')
     for (const row of result.records) if (row.status === 1 && row.end_time < now) row.status = 0
     return result
   })

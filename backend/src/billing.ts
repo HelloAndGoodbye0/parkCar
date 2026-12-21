@@ -1,22 +1,25 @@
+import type { Pricing, FeeItem, OrderInput, Context, Routes, Tables } from './types.ts'
+import type { Store } from './db.ts'
 import { randomUUID } from 'node:crypto'
-import { millis, stamp } from './db.js'
-import { check, cents, str, int, entity, access, id } from './common.js'
+import { millis, stamp } from './db.ts'
+import { check, cents, str, int, entity, access, id } from './common.ts'
 
-const clock = (time) => time.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)
+const clock = (time: string) => time.split(':').reduce((sum, n) => sum * 60 + Number(n), 0)
 const DAY = 86400000
-export function calculate(start, end, rule, memberFree) {
+export function calculate(start: string, end: string, rule: Pricing, memberFree: boolean) {
   const from = millis(start),
     to = millis(end)
   let free = rule.free_minutes * 60000
-  const items = []
-  const period = (a, b) => stamp(a).slice(5, 16) + ' ~ ' + stamp(b).slice(5, 16)
-  const add = (type, period, desc, amount) => items.push({ type, period, desc, amount })
+  const items: FeeItem[] = []
+  const period = (a: number, b: number) => stamp(a).slice(5, 16) + ' ~ ' + stamp(b).slice(5, 16)
+  const add = (type: FeeItem['type'], period: string | null, desc: string, amount: number) =>
+    items.push({ type, period, desc, amount })
   if (memberFree || to - from <= free)
     add('FREE', null, memberFree ? '月卡有效期内免费' : '免费时长内停车', 0)
   else if (rule.rule_type === 1) add('ONCE', period(from, to), '按次收费', rule.first_hour_fee)
   else {
     const midnight = millis(start.slice(0, 10) + ' 00:00:00')
-    const nights = []
+    const nights: [number, number][] = []
     if (rule.night_start && rule.night_end && rule.night_fee != null) {
       const begin = clock(rule.night_start) * 1000,
         finish = clock(rule.night_end) * 1000
@@ -56,8 +59,8 @@ export function calculate(start, end, rule, memberFree) {
   return { amount: items.reduce((sum, item) => sum + item.amount, 0), feeItems: items }
 }
 
-export function activeRule(db, area) {
-  const rule = db.one(
+export function activeRule(db: Store, area: number | null) {
+  const rule = db.one<Tables['billing_rule']>(
     `SELECT * FROM billing_rule WHERE deleted=0
     ORDER BY (id=(SELECT billing_rule_id FROM parking_area WHERE id=?)) DESC,is_default DESC,id DESC LIMIT 1`,
     area,
@@ -66,8 +69,8 @@ export function activeRule(db, area) {
   return rule
 }
 export function order(
-  { db, user, now },
-  { area_id, plate_no, amount, record_id = null, pay_type = 1, discount = 0, remark },
+  { db, user, now }: Context,
+  { area_id, plate_no, amount, record_id = null, pay_type = 1, discount = 0, remark }: OrderInput,
 ) {
   check(discount <= amount, '减免不能超过应收金额')
   const paid_amount = amount - discount
@@ -87,11 +90,17 @@ export function order(
   if (paid_amount > 0) db.insert('payment_record', { ...payment, order_id, amount: paid_amount })
   return { order_no, record_id, plate_no, amount, discount, paid_amount, pay_type }
 }
-function save({ db, b, p }) {
+function save({ db, b, p }: Context) {
   const rule_type = int(b.ruleType ?? 0, 0, 1)
   const night = !rule_type && (b.nightStart || b.nightEnd || b.nightFee != null)
-  const valid = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(v)
-  if (night) check(valid(b.nightStart) && valid(b.nightEnd) && b.nightStart !== b.nightEnd, '夜间区间不合法')
+  const valid = (v: unknown): v is string =>
+    typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(v)
+  const start = night ? b.nightStart : null,
+    end = night ? b.nightEnd : null
+  check(
+    (!night && start === null && end === null) || (valid(start) && valid(end) && start !== end),
+    '夜间区间不合法',
+  )
   const data = {
     name: str(b.name, 80, true),
     rule_type,
@@ -100,15 +109,15 @@ function save({ db, b, p }) {
     hourly_fee: cents(b.hourlyFee ?? 0),
     max_daily_fee: b.maxDailyFee == null ? null : cents(b.maxDailyFee),
     night_fee: night ? cents(b.nightFee) : null,
-    night_start: night ? b.nightStart : null,
-    night_end: night ? b.nightEnd : null,
+    night_start: start,
+    night_end: end,
     remark: str(b.remark),
   }
   if (!p.id) return { id: db.insert('billing_rule', data) }
   const row = entity(db, 'billing_rule', p.id)
   db.update('billing_rule', row.id, { ...data, version: row.version + 1 })
 }
-export function billing({ get, write }) {
+export function billing({ get, write }: Routes) {
   const path = '/billing-rules'
   get(path, ({ db }) => db.all('SELECT * FROM billing_rule WHERE deleted=0 ORDER BY is_default DESC,id DESC'))
   get(path + '/active', ({ db, q, user }) => {

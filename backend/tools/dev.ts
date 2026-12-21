@@ -13,15 +13,17 @@ const key = createHash('sha256').update(root).digest('hex').slice(0, 20)
 const pipe =
   process.platform === 'win32' ? '\\\\.\\pipe\\parkcar-' + key : path.join(root, '.local-dev/dev.sock')
 const url = 'http://localhost:5173/'
-function send(command) {
-  return new Promise((resolve, reject) => {
+function send(command: string) {
+  return new Promise<string | null>((resolve, reject) => {
     const socket = net.connect(pipe, () => socket.write(command))
     socket.setTimeout(15000, () => socket.destroy(new Error('Dev server timed out')))
     socket.once('data', (data) => resolve(data.toString()))
-    socket.once('error', (e) => (['ENOENT', 'ECONNREFUSED'].includes(e.code) ? resolve(null) : reject(e)))
+    socket.once('error', (e: NodeJS.ErrnoException) =>
+      ['ENOENT', 'ECONNREFUSED'].includes(e.code || '') ? resolve(null) : reject(e),
+    )
   })
 }
-function dependencies(dir) {
+function dependencies(dir: string) {
   const installed = fs.statSync(dir + '/node_modules/.package-lock.json', { throwIfNoEntry: false })
   if (installed && installed.mtimeMs >= fs.statSync(dir + '/package-lock.json').mtimeMs) return
   console.log('Installing ' + dir + ' dependencies...')
@@ -33,8 +35,16 @@ function dependencies(dir) {
   })
 }
 async function serve() {
-  const { createApp } = await import('../src/app.js')
-  const { createServer } = await import('../../frontend/node_modules/vite/dist/node/index.js')
+  const { createApp } = await import('../src/app.ts')
+  const viteModule = '../../frontend/node_modules/vite/dist/node/index.js'
+  const {
+    createServer,
+  }: {
+    createServer(options: {
+      root: string
+      server: { strictPort: boolean; port: number }
+    }): Promise<{ listen(): Promise<unknown>; close(): Promise<void> }>
+  } = await import(viteModule)
   const api = createApp({ logger: true })
   await api.listen({ host: '127.0.0.1', port: 8080 })
   process.env.PARKCAR_API_TARGET = 'http://127.0.0.1:8080'
@@ -69,7 +79,7 @@ async function main(command = 'start') {
     dependencies('backend')
     dependencies('frontend')
     const fd = fs.openSync('.local-dev/dev.log', 'w')
-    const child = spawn(process.execPath, [script, 'serve'], {
+    const child = spawn(process.execPath, ['--experimental-strip-types', script, 'serve'], {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', fd, fd],

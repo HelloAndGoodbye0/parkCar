@@ -7,13 +7,19 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "test": "node --test test/*.test.js",
-    "import:mysql": "node tools/import-mysql.js"
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').copyFileSync('src/schema.sql', 'dist/schema.sql')\"",
+    "start": "node dist/server.js",
+    "dev": "node --experimental-strip-types --watch src/server.ts",
+    "test": "npm run typecheck && node --experimental-strip-types --test test/*.test.ts",
+    "import:mysql": "node --experimental-strip-types tools/import-mysql.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "fastify": "^5.12.10"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "5.9"
   }
 }

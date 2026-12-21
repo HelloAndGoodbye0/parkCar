@@ -1,3 +1,5 @@
+import type { SQLInputValue } from 'node:sqlite'
+import type { Row, Values } from './types.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -8,63 +10,33 @@ export const defaultFile = resolve(
   process.env.DB_FILE || fileURLToPath(new URL('../data/parkcar.sqlite', import.meta.url)),
 )
 export const stamp = (ms = Date.now()) => new Date(ms + 28800000).toISOString().slice(0, 19).replace('T', ' ')
-export const millis = (s) => Date.parse(s.replace(' ', 'T') + '+08:00')
+export const millis = (s: string) => Date.parse(s.replace(' ', 'T') + '+08:00')
 export const money = new Set(
   'first_hour_fee hourly_fee night_fee max_daily_fee charge_amount paid_amount discount_amount amount discount price total_amount cash_amount wechat_amount alipay_amount card_amount payable_amount'.split(
     ' ',
   ),
 )
 
-export function publicData(value) {
+export function publicData(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(publicData)
   if (!value || typeof value !== 'object') return value
-  const result = {}
+  const result: Record<string, unknown> = {}
   for (const [key, v] of Object.entries(value)) {
     if (['password', 'deleted'].includes(key)) continue
     result[key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] =
-      v != null && money.has(key) ? v / 100 : publicData(v)
+      typeof v === 'number' && money.has(key) ? v / 100 : publicData(v)
   }
   return result
 }
 
-export function openStore(file = defaultFile, init = seed) {
+export function openStore(file = defaultFile, init: (store: Store) => void = seed) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON')
-  const one = (sql, ...args) => db.prepare(sql).get(...args)
-  const all = (sql, ...args) => db.prepare(sql).all(...args)
-  const run = (sql, ...args) => db.prepare(sql).run(...args)
-  // Only internal table names and explicitly selected columns are passed here.
-  function insert(table, values) {
-    const keys = Object.keys(values)
-    return run(`INSERT INTO ${table} (${keys}) VALUES (${keys.map(() => '?')})`, ...Object.values(values))
-      .lastInsertRowid
-  }
-  function update(table, id, values) {
-    const set = Object.keys(values).map((k) => k + '=?')
-    return run(
-      `UPDATE ${table} SET ${set},update_time=? WHERE id=? AND deleted=0`,
-      ...Object.values(values),
-      stamp(),
-      id,
-    ).changes
-  }
-  function transaction(work) {
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = work()
-      if (result?.then) throw new Error('SQLite transactions must be synchronous')
-      db.exec('COMMIT')
-      return result
-    } catch (err) {
-      db.exec('ROLLBACK')
-      throw err
-    }
-  }
-  const store = { one, all, run, insert, update, transaction, close: () => db.close() }
+  const store = createStore(db)
   try {
-    transaction(() => {
-      const version = one('PRAGMA user_version').user_version
+    store.transaction(() => {
+      const version = store.one('PRAGMA user_version')?.user_version
       if (!version) {
         db.exec(readFileSync(new URL('schema.sql', import.meta.url), 'utf8'))
         init(store)
@@ -77,7 +49,48 @@ export function openStore(file = defaultFile, init = seed) {
   }
 }
 
-function seed({ insert }) {
+export type Store = ReturnType<typeof createStore>
+function createStore(db: DatabaseSync) {
+  // node:sqlite cannot infer result columns from SQL. Keep assertions at this boundary.
+  const one = <T extends object = Row>(sql: string, ...args: SQLInputValue[]) =>
+    db.prepare(sql).get(...args) as T | undefined
+  const all = <T extends object = Row>(sql: string, ...args: SQLInputValue[]) =>
+    db.prepare(sql).all(...args) as T[]
+  const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args)
+  // Only internal table names and explicitly selected columns are passed here.
+  function insert(table: string, values: Values) {
+    const keys = Object.keys(values)
+    return Number(
+      run(`INSERT INTO ${table} (${keys}) VALUES (${keys.map(() => '?')})`, ...Object.values(values))
+        .lastInsertRowid,
+    )
+  }
+  function update(table: string, id: number, values: Values) {
+    const set = Object.keys(values).map((k) => k + '=?')
+    return run(
+      `UPDATE ${table} SET ${set},update_time=? WHERE id=? AND deleted=0`,
+      ...Object.values(values),
+      stamp(),
+      id,
+    ).changes
+  }
+  function transaction<T>(work: () => T): T {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      if (result != null && typeof result === 'object' && 'then' in result && result.then)
+        throw new Error('SQLite transactions must be synchronous')
+      db.exec('COMMIT')
+      return result
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  return { one, all, run, insert, update, transaction, close: () => db.close() }
+}
+
+function seed({ insert }: Store) {
   const password = process.env.ADMIN_PASSWORD || '123456'
   if (password.length < 6 || Buffer.byteLength(password) > 72) throw new Error('Invalid ADMIN_PASSWORD')
   const user_id = insert('sys_user', {

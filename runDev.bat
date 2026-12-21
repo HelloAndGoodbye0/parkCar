@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-node backend\tools\dev.js %1
+node --experimental-strip-types backend\tools\dev.ts %1
 if errorlevel 1 (
     echo See .local-dev\dev.log for details.
     pause

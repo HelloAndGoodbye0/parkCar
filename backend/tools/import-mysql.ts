@@ -1,20 +1,21 @@
+import type { Store } from '../src/db.ts'
 // Read one consistent snapshot from the previous Compose installation.
 // No table names or SQL fragments are taken from user input.
 import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, unlinkSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { defaultFile, money, openStore, stamp } from '../src/db.js'
+import { defaultFile, money, openStore, stamp } from '../src/db.ts'
 
 if (existsSync(defaultFile)) throw Error('目标库已存在，拒绝覆盖。请设置新的 DB_FILE。')
 const temp = defaultFile + '.import-' + randomUUID()
 const container = process.env.MYSQL_CONTAINER || 'parkcar-mysql'
-function migrate(db) {
-  const tables = db.all(
+function migrate(db: Store) {
+  const tables = db.all<{ name: string }>(
     "SELECT name FROM sqlite_schema WHERE type='table' AND name!='session' ORDER BY rowid",
   )
   const sql = ['SET time_zone="+08:00"', 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY']
   for (const { name } of tables) {
-    const cols = db.all('PRAGMA table_info(' + name + ')').map((c) => c.name)
+    const cols = db.all<{ name: string }>('PRAGMA table_info(' + name + ')').map((c) => c.name)
     const fields = cols.map((k) => "'" + k + "'," + (money.has(k) ? 'ROUND(' + k + '*100)' : k))
     sql.push(`SELECT '${name}',JSON_OBJECT(${fields}) FROM ${name} ORDER BY id`)
   }
@@ -46,8 +47,8 @@ function migrate(db) {
     )
   )
     throw Error('源库无可用管理员')
-  if (db.one('PRAGMA integrity_check').integrity_check !== 'ok') throw Error('SQLite integrity check failed')
-  for (const { name } of tables) console.log(name, db.one('SELECT count(*) n FROM ' + name).n)
+  if (db.one('PRAGMA integrity_check')?.integrity_check !== 'ok') throw Error('SQLite integrity check failed')
+  for (const { name } of tables) console.log(name, db.one('SELECT count(*) n FROM ' + name)?.n)
 }
 try {
   const db = openStore(temp, migrate)

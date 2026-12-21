@@ -1,9 +1,11 @@
-import { check, id, cents, plate, str, entity, access, scope, page, filters } from './common.js'
-import { millis } from './db.js'
-import { calculate, activeRule, order, billing } from './billing.js'
+import type { Context, ParkingRecord, Routes, Tables, Values } from './types.ts'
+import type { Store } from './db.ts'
+import { check, id, cents, plate, str, entity, access, scope, page, filters } from './common.ts'
+import { millis } from './db.ts'
+import { calculate, activeRule, order, billing } from './billing.ts'
 
-function card(db, number, area, now) {
-  return db.one(
+function card(db: Store, number: string, area: number | null, now: string) {
+  return db.one<Tables['membership_card']>(
     `SELECT * FROM membership_card WHERE plate_no=? AND status=1 AND deleted=0
     AND start_time<=? AND end_time>=? AND (area_id IS NULL OR area_id=?)`,
     number,
@@ -12,7 +14,7 @@ function card(db, number, area, now) {
     area,
   )
 }
-function enter({ db, b, user, now }) {
+function enter({ db, b, user, now }: Context) {
   const plate_no = plate(b.plateNo),
     area_id = id(b.areaId)
   access(user, area_id)
@@ -29,7 +31,7 @@ function enter({ db, b, user, now }) {
   )
   const autoSpace = b.spaceId == null || b.spaceId === ''
   const space = autoSpace
-    ? db.one(
+    ? db.one<Tables['parking_space']>(
         'SELECT * FROM parking_space WHERE area_id=? AND status=0 AND deleted=0 ORDER BY space_no LIMIT 1',
         area_id,
       )
@@ -61,12 +63,12 @@ function enter({ db, b, user, now }) {
     autoSpace,
   }
 }
-function duration(row, now) {
+function duration(row: ParkingRecord, now: string) {
   return Math.max(0, Math.floor((millis(row.out_time || now) - millis(row.in_time)) / 60000))
 }
-function records(ctx, current) {
+function records(ctx: Context, current: boolean) {
   const [where, args] = filters(ctx.q, { plateNo: 'r.plate_no', areaId: 'r.area_id' }, 'r.in_time')
-  const data = page(
+  const data = page<ParkingRecord & { durationMinutes?: number }>(
     ctx,
     `parking_record r LEFT JOIN parking_space s ON r.space_id=s.id
     LEFT JOIN parking_area a ON r.area_id=a.id`,
@@ -78,11 +80,11 @@ function records(ctx, current) {
   for (const row of data.records) row.durationMinutes = duration(row, ctx.now)
   return data
 }
-function exit(ctx, mode) {
+function exit(ctx: Context, mode: 'preview' | 'manual' | 'settle') {
   const { db, b, p, user, now } = ctx
   const preview = mode === 'preview',
     manual = mode === 'manual'
-  const row = db.one(
+  const row = db.one<ParkingRecord>(
     `SELECT * FROM parking_record WHERE deleted=0 AND status=0 AND ${preview ? 'plate_no' : 'id'}=?`,
     preview ? plate(b.plateNo) : id(manual ? p.id : b.recordId),
   )
@@ -92,7 +94,7 @@ function exit(ctx, mode) {
   const space = space_id ? entity(db, 'parking_space', space_id) : null
   ctx.info = plate_no
   const result = { plate_no, recordId: row.id, spaceNo: space?.space_no ?? '', outTime: now }
-  const update = { out_time: now, status: manual ? 2 : 1, operator_out: user.id }
+  const update: Values = { out_time: now, status: manual ? 2 : 1, operator_out: user.id }
   if (manual) update.remark = str(b.remark)
   else {
     const rule = activeRule(db, area_id)
@@ -117,14 +119,15 @@ function exit(ctx, mode) {
       409,
     )
     const discount = cents(b.discount ?? 0)
-    check(member || [1, 2, 3].includes(b.payType), '支付方式不正确')
+    const payType = member ? 4 : b.payType
+    check(typeof payType === 'number' && (member || [1, 2, 3].includes(payType)), '支付方式不正确')
     const payment = order(ctx, {
       record_id: row.id,
       area_id,
       plate_no,
       amount,
       discount,
-      pay_type: member ? 4 : b.payType,
+      pay_type: payType,
       remark: str(b.remark),
     })
     Object.assign(update, {
@@ -151,7 +154,7 @@ function exit(ctx, mode) {
   db.update('parking_record', row.id, update)
   return result
 }
-export function parking(routes) {
+export function parking(routes: Routes) {
   billing(routes)
   const { get, write } = routes
   get('/records/current', (ctx) => records(ctx, true))

@@ -1,9 +1,10 @@
-import { check, id, access, filters, scope, page, date } from './common.js'
+import type { Context, Query, Filter, Routes } from './types.ts'
+import { check, id, access, filters, scope, page, date } from './common.ts'
 
 const orders = 'billing_order o LEFT JOIN parking_area a ON o.area_id=a.id'
-function range(q, column) {
+function range(q: Query, column: string): Filter {
   const conditions = ['deleted=0'],
-    args = []
+    args: (string | number | null)[] = []
   if (q.areaId) {
     conditions.push('area_id=?')
     args.push(id(q.areaId))
@@ -18,7 +19,7 @@ function range(q, column) {
   }
   return [conditions.join(' AND '), args]
 }
-export function reports({ get }) {
+export function reports({ get }: Routes) {
   get('/orders', (ctx) => {
     const [where, args] = filters(
       ctx.q,
@@ -35,7 +36,7 @@ export function reports({ get }) {
     )
   })
   get('/orders/:no', ({ db, p, user }) => {
-    const order = db.one(
+    const order = db.one<{ id: number; area_id: number | null; operator_id: number | null }>(
       `SELECT o.*,a.name area_name FROM ${orders} WHERE o.order_no=? AND o.deleted=0`,
       p.no,
     )
@@ -43,17 +44,17 @@ export function reports({ get }) {
     if (order.area_id != null || order.operator_id !== user.id) access(user, order.area_id)
     return { order, payments: db.all('SELECT * FROM payment_record WHERE order_id=?', order.id) }
   })
-  function revenue({ db, q }) {
+  function revenue({ db, q }: Context) {
     const [where, args] = range(q, 'pay_time')
     const length = q.granularity === 'month' ? 7 : q.granularity === 'year' ? 4 : 10
-    const rows = db.all(
+    const rows = db.all<{ date: string; amount: number; pay_type: number; count: number }>(
       `SELECT substr(pay_time,1,?) date,pay_type,sum(paid_amount) amount,count(*) count
       FROM billing_order WHERE status=1 AND ${where} GROUP BY date,pay_type ORDER BY date`,
       length,
       ...args,
     )
-    const byPayType = { cash: 0, wechat: 0, alipay: 0, card: 0 }
-    const items = new Map()
+    const byPayType: Record<string, number> = { cash: 0, wechat: 0, alipay: 0, card: 0 }
+    const items = new Map<string, { date: string; amount: number; orderCount: number }>()
     let total_amount = 0,
       orderCount = 0
     for (const row of rows) {
@@ -86,9 +87,9 @@ export function reports({ get }) {
   get(
     '/reports/traffic',
     ({ db, q }) => {
-      function traffic(column) {
+      function traffic(column: string) {
         const [where, args] = range(q, column)
-        const rows = db.all(
+        const rows = db.all<{ day: string; count: number }>(
           `SELECT substr(${column},1,10) day,count(*) count FROM parking_record
         WHERE ${column} IS NOT NULL AND ${where} GROUP BY day ORDER BY day`,
           ...args,

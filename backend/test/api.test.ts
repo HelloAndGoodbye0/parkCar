@@ -1,14 +1,17 @@
+import type { TestContext } from 'node:test'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createApp } from '../src/app.js'
-import { calculate } from '../src/billing.js'
-import { stamp, millis } from '../src/db.js'
+import { createApp } from '../src/app.ts'
+import { calculate } from '../src/billing.ts'
+import { stamp, millis } from '../src/db.ts'
 
-async function fixture(t) {
+async function fixture(t: TestContext) {
   const app = createApp({ file: ':memory:' })
-  t.after(() => app.close())
-  function client(token) {
-    return async (method, path, payload, code = 200) => {
+  t.after(async () => {
+    await app.close()
+  })
+  function client(token?: string) {
+    return async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, payload?: object, code = 200) => {
       const res = await app.inject({
         method,
         url: '/api' + path,
@@ -20,7 +23,7 @@ async function fixture(t) {
       return res.json().data
     }
   }
-  const login = async (username) =>
+  const login = async (username: string) =>
     client(
       (
         await client()('POST', '/auth/login', {
@@ -53,7 +56,7 @@ test('duplicate arrivals, amount confirmation, transaction rollback, release and
   await api('POST', '/records/out/settle', { ...body, discount: 0.005 }, 400)
   db.run('UPDATE parking_space SET status=3 WHERE id=?', entered.spaceId)
   await api('POST', '/records/out/settle', body, 409)
-  assert.equal(db.one('SELECT count(*) n FROM billing_order').n, 0)
+  assert.equal(db.one('SELECT count(*) n FROM billing_order')?.n, 0)
   db.run('UPDATE parking_space SET status=1 WHERE id=?', entered.spaceId)
   const done = await api('POST', '/records/out/settle', body)
   assert.equal(done.paidAmount, preview.amount - 0.25)
@@ -84,7 +87,7 @@ test('operator area scope, user roles, disabled users and revocation', async (t)
   const other = await api('POST', '/records/in', { ...vehicle, areaId: 2 })
   await op('POST', '/records/' + other.recordId + '/manual-out', {}, 403)
   assert.equal((await op('GET', '/records/current')).total, 0)
-  assert.ok(!(await api('GET', '/users')).records.some((u) => 'password' in u))
+  assert.ok(!(await api('GET', '/users')).records.some((u: object) => 'password' in u))
   await api('PUT', '/users/' + id + '/status', { status: 0 })
   await op('GET', '/auth/me', undefined, 401)
 })
@@ -130,7 +133,7 @@ test('area status, custom rules, atomic batch creation and soft deletion', async
 })
 test('second precision, caps, midnight and night overlap', () => {
   const rule = { free_minutes: 15, first_hour_fee: 500, hourly_fee: 300, max_daily_fee: 1000 }
-  const fee = (seconds, start = '2026-01-01 10:00:00') =>
+  const fee = (seconds: number, start = '2026-01-01 10:00:00') =>
     calculate(start, stamp(millis(start) + seconds * 1000), rule, false).amount
   for (const [s, n] of [
     [900, 0],
@@ -155,20 +158,21 @@ test('parallel API calls cannot allocate one plate twice, CSV and anonymous rout
     payload: { username: 'admin', password: process.env.ADMIN_PASSWORD || '123456' },
   })
   const headers = { authorization: 'Bearer ' + login.json().data.token }
-  const post = (url, payload) => app.inject({ method: 'POST', url: '/api' + url, payload, headers })
+  const post = (url: string, payload: object) =>
+    app.inject({ method: 'POST', url: '/api' + url, payload, headers })
   const arrivals = await Promise.all([post('/records/in', vehicle), post('/records/in', vehicle)])
   assert.deepEqual(arrivals.map((r) => r.statusCode).sort(), [200, 409])
-  const recordId = arrivals.find((r) => r.statusCode === 200).json().data.recordId
+  const recordId = arrivals.find((r) => r.statusCode === 200)!.json().data.recordId
   const settle = { recordId, expectedMemberFree: false, expectedAmount: 0, payType: 1 }
   const exits = await Promise.all([
     post('/records/out/settle', settle),
     post('/records/' + recordId + '/manual-out', {}),
   ])
   assert.deepEqual(exits.map((r) => r.statusCode).sort(), [200, 409])
-  assert.equal(db.one('SELECT count(*) count FROM parking_space WHERE status=1').count, 0)
+  assert.equal(db.one('SELECT count(*) count FROM parking_space WHERE status=1')?.count, 0)
   const csv = await app.inject({ url: '/api/reports/revenue/export', headers })
   assert.equal(csv.statusCode, 200)
-  assert.match(csv.headers['content-type'], /^text\/csv/)
+  assert.match(String(csv.headers['content-type']), /^text\/csv/)
   assert.match(csv.body, /日期,订单数,营收/)
   assert.equal((await app.inject({ url: '/health' })).statusCode, 200)
 })
@@ -201,5 +205,5 @@ test('SQLite file preserves sessions and orders across restarts and does not res
   app = createApp({ file })
   const result = await app.inject({ url: '/api/orders', headers })
   assert.equal(result.json().data.records[0].paidAmount, 300)
-  assert.equal(app.store.one('SELECT count(*) n FROM parking_space').n, 60)
+  assert.equal(app.store.one('SELECT count(*) n FROM parking_space')?.n, 60)
 })

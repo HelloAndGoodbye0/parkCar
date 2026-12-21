@@ -3,5 +3,6 @@
 !package-lock.json
 !src/
 src/*
-!src/*.js
+!src/*.ts
 !src/*.sql
+!tsconfig*.json
