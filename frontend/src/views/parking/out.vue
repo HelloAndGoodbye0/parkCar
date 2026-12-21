@@ -26,7 +26,7 @@
           <el-descriptions-item label="车位">{{ preview.spaceNo }}</el-descriptions-item>
           <el-descriptions-item label="入场时间">{{ preview.inTime }}</el-descriptions-item>
           <el-descriptions-item label="停车时长">
-            {{ formatDuration(preview.durationMinutes) }}
+            {{ formatDuration(preview.durationSeconds) }}
           </el-descriptions-item>
           <el-descriptions-item label="车辆类型">
             <el-tag v-if="preview.memberFree" type="success" size="small">月卡免费</el-tag>
@@ -123,6 +123,7 @@
 </template>
 
 <script setup>
+import { formatDuration } from '@/utils/duration'
 defineOptions({ name: 'ParkingOut' })
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -139,13 +140,6 @@ const remark = ref(DEFAULT_REMARK)
 const result = ref(null)
 const previewLoading = ref(false)
 const settleLoading = ref(false)
-
-const formatDuration = (minutes) => {
-  if (minutes == null) return '-'
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return h > 0 ? `${h}小时${m}分` : `${m}分钟`
-}
 
 const feeTypeText = (t) => ({ DAY: '白天', NIGHT: '夜间', ONCE: '按次', FREE: '免费' }[t] || t || '-')
 const feeTypeTag = (t) => ({ DAY: '', NIGHT: 'warning', ONCE: 'primary', FREE: 'success' }[t] || 'info')

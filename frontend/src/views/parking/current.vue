@@ -21,8 +21,8 @@
       <el-table-column prop="spaceNo" label="车位" width="90" />
       <el-table-column prop="areaName" label="停车场" width="100" />
       <el-table-column prop="inTime" label="入场时间" />
-      <el-table-column label="时长" width="110">
-        <template #default="{ row }">{{ formatDuration(row.durationMinutes) }}</template>
+      <el-table-column label="时长" min-width="145">
+        <template #default="{ row }">{{ formatDuration(row.durationSeconds) }}</template>
       </el-table-column>
       <el-table-column label="月卡" width="80">
         <template #default="{ row }">
@@ -53,6 +53,7 @@
 </template>
 
 <script setup>
+import { formatDuration } from '@/utils/duration'
 defineOptions({ name: 'ParkingCurrent' })
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -64,13 +65,6 @@ const records = ref([])
 const total = ref(0)
 const loading = ref(false)
 const query = reactive({ page: 1, size: 10, plateNo: '' })
-
-const formatDuration = (minutes) => {
-  if (minutes == null) return '-'
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return h > 0 ? `${h}小时${m}分` : `${m}分钟`
-}
 
 const load = async () => {
   loading.value = true

@@ -67,11 +67,12 @@ function enter({ db, b, user, now }: Context) {
   }
 }
 function duration(row: ParkingRecord, now: string) {
-  return Math.max(0, Math.floor((millis(row.out_time || now) - millis(row.in_time)) / 60000))
+  const durationSeconds = Math.max(0, Math.floor((millis(row.out_time || now) - millis(row.in_time)) / 1000))
+  return { durationSeconds, durationMinutes: Math.floor(durationSeconds / 60) }
 }
 function records(ctx: Context, current: boolean) {
   const [where, args] = filters(ctx.q, { plateNo: 'r.plate_no', areaId: 'r.area_id' }, 'r.in_time')
-  const data = page<ParkingRecord & { durationMinutes?: number }>(
+  const data = page<ParkingRecord>(
     ctx,
     'parking_record r',
     `r.deleted=0 AND r.status=? AND ${scope(ctx.user, 'r.area_id')} AND ${where}`,
@@ -79,7 +80,7 @@ function records(ctx: Context, current: boolean) {
     'r.*',
     'r.id DESC',
   )
-  for (const row of data.records) row.durationMinutes = duration(row, ctx.now)
+  for (const row of data.records) Object.assign(row, duration(row, ctx.now))
   return data
 }
 function exit(ctx: Context, mode: 'preview' | 'manual' | 'settle') {
@@ -113,7 +114,7 @@ function exit(ctx: Context, mode: 'preview' | 'manual' | 'settle') {
         inTime: row.in_time,
         isMember: row.is_member,
         memberFree: !!member,
-        durationMinutes: duration(row, now),
+        ...duration(row, now),
       }
     check(
       cents(b.expectedAmount) === amount && b.expectedMemberFree === !!member,

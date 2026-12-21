@@ -35,6 +35,7 @@ async function fixture(t: TestContext) {
   await client()('GET', '/areas', undefined, 401)
   return { app, api: await login('admin'), login, db: app.store }
 }
+const monthly = { packageId: 1, expectedPrice: 300, expectedDurationDays: 30 }
 const vehicle = { plateNo: '京A12345', areaId: 1 }
 test('duplicate arrivals, amount confirmation, transaction rollback, release and duplicate settlement', async (t) => {
   const { api, db } = await fixture(t)
@@ -82,7 +83,7 @@ test('operator area scope, user roles, disabled users and revocation', async (t)
   assert.equal((await op('GET', '/spaces/overview')).total, 20)
   await op('GET', '/users', undefined, 403)
   await op('GET', '/reports/traffic', undefined, 403)
-  await op('POST', '/membership/cards', { plateNo: 'X', packageId: 1 }, 403)
+  await op('POST', '/membership/cards', { plateNo: 'X', ...monthly }, 403)
   await op('POST', '/records/in', { ...vehicle, areaId: 2 }, 403)
   const other = await api('POST', '/records/in', { ...vehicle, areaId: 2 })
   await op('POST', '/records/' + other.recordId + '/manual-out', {}, 403)
@@ -96,15 +97,16 @@ test('package renewal, expiration, membership exit and blacklist', async (t) => 
   const ban = await api('POST', '/blacklist', vehicle)
   await api('POST', '/records/in', vehicle, 409)
   await api('DELETE', '/blacklist/' + ban.id)
-  const card = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
-  await api('POST', '/membership/cards', { ...vehicle, packageId: 1 }, 409)
+  const card = await api('POST', '/membership/cards', { ...vehicle, ...monthly })
+  await api('POST', '/membership/cards', { ...vehicle, ...monthly }, 409)
   const path = '/membership/cards/' + card.cardId + '/renew'
-  const request = { packageId: 1, expectedEndTime: card.endTime }
+  const request = { ...monthly, expectedEndTime: card.endTime }
   const renewed = await api('POST', path, request)
   await api('POST', path, request, 409)
   assert.equal((await api('GET', '/orders')).total, 2)
   assert.equal((await api('GET', '/membership/cards')).records[0].endTime, renewed.endTime)
   assert.equal(millis(renewed.endTime) - millis(card.endTime), 30 * 86400000)
+  assert.equal(renewed.startTime, card.startTime)
   const { recordId } = await api('POST', '/records/in', vehicle)
   assert.equal((await api('POST', '/records/out/preview', vehicle)).memberFree, true)
   const result = await api('POST', '/records/out/settle', {
@@ -115,9 +117,60 @@ test('package renewal, expiration, membership exit and blacklist', async (t) => 
   assert.equal(result.payType, 4)
   db.run("UPDATE membership_card SET end_time='2020-01-01 00:00:00'")
   assert.equal((await api('GET', '/membership/cards?status=0')).records[0].status, 0)
-  const next = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
+  const next = await api('POST', '/membership/cards', { ...vehicle, ...monthly })
   await api('DELETE', '/membership/cards/' + next.cardId)
-  await api('POST', '/membership/cards/' + next.cardId + '/renew', { packageId: 1 }, 409)
+  await api('POST', '/membership/cards/' + next.cardId + '/renew', { ...monthly }, 409)
+})
+test('stale prices, stale durations and disabled areas cannot create orders or extend cards', async (t) => {
+  const { api } = await fixture(t)
+  const path = '/membership/cards'
+  const card = await api('POST', path, { ...vehicle, ...monthly })
+  const renew = path + '/' + card.cardId + '/renew'
+  const rejectBoth = async () => {
+    await api('POST', path, { ...vehicle, ...monthly, plateNo: 'NEW' }, 409)
+    await api('POST', renew, { ...monthly, expectedEndTime: card.endTime }, 409)
+    assert.equal((await api('GET', '/orders')).total, 1)
+    const cards = await api('GET', path)
+    assert.equal(cards.total, 1)
+    assert.equal(cards.records[0].endTime, card.endTime)
+  }
+  const update = (price: number, durationDays: number) =>
+    api('PUT', '/membership/packages/1', { name: '月卡', price, durationDays })
+  await update(450, 30)
+  await rejectBoth()
+  await update(300, 10)
+  await rejectBoth()
+  await update(300, 30)
+  await api('PUT', '/areas/1', { name: 'A区', status: 0 })
+  await rejectBoth()
+  await api('POST', path, { ...monthly, plateNo: 'GLOBAL' })
+})
+test('expired renewal restarts the validity period', async (t) => {
+  const { api, db } = await fixture(t)
+  const card = await api('POST', '/membership/cards', { ...vehicle, ...monthly })
+  const expectedEndTime = '2020-01-31 00:00:00'
+  db.run("UPDATE membership_card SET start_time='2020-01-01 00:00:00',end_time=?", expectedEndTime)
+  const renewed = await api('POST', '/membership/cards/' + card.cardId + '/renew', {
+    ...monthly, expectedEndTime,
+  })
+  assert.ok(renewed.startTime > expectedEndTime)
+  assert.equal(millis(renewed.endTime) - millis(renewed.startTime), 30 * 86400000)
+  assert.equal((await api('GET', '/membership/cards')).records[0].startTime, renewed.startTime)
+})
+test('occupied spaces keep their identity and duration matches the preview to the second', async (t) => {
+  const { api, db } = await fixture(t)
+  const entry = await api('POST', '/records/in', vehicle)
+  const path = '/spaces/' + entry.spaceId
+  await api('PUT', path, { areaId: 1, spaceNo: 'NEW' }, 409)
+  await api('PUT', path, { areaId: 2, spaceNo: entry.spaceNo }, 409)
+  db.run("UPDATE parking_record SET in_time=datetime('now','+8 hours','-901 seconds')")
+  const preview = await api('POST', '/records/out/preview', vehicle)
+  assert.equal(preview.spaceNo, entry.spaceNo)
+  assert.equal(preview.durationSeconds, (millis(preview.outTime) - millis(preview.inTime)) / 1000)
+  assert.ok(preview.durationSeconds >= 901)
+  assert.equal(preview.amount, 5)
+  const current = (await api('GET', '/records/current')).records[0]
+  assert.ok(current.durationSeconds >= preview.durationSeconds)
 })
 test('disabled areas retain capacity but have no available spaces', async (t) => {
   const { api } = await fixture(t)
@@ -130,7 +183,7 @@ test('disabled areas retain capacity but have no available spaces', async (t) =>
 test('only unexpired memberships block area deletion', async (t) => {
   const { api, db } = await fixture(t)
   const { id } = await api('POST', '/areas', { name: '临时区' })
-  await api('POST', '/membership/cards', { ...vehicle, areaId: id, packageId: 1 })
+  await api('POST', '/membership/cards', { ...vehicle, areaId: id, ...monthly })
   await api('DELETE', '/areas/' + id, undefined, 409)
   db.run("UPDATE membership_card SET end_time='2020-01-01 00:00:00' WHERE area_id=?", id)
   await api('DELETE', '/areas/' + id)
@@ -243,7 +296,7 @@ test('SQLite file preserves sessions and orders across restarts and does not res
   const response = await app.inject({
     method: 'POST',
     url: '/api/membership/cards',
-    payload: { ...vehicle, packageId: 1 },
+    payload: { ...vehicle, ...monthly },
     headers,
   })
   assert.equal(response.statusCode, 200)

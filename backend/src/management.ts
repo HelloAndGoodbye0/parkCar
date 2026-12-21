@@ -86,6 +86,7 @@ function saveSpace({ db, b, p }: Context, batch = false) {
     if (p.id) {
       const old = entity(db, 'parking_space', p.id)
       check(old.status !== 1 || old.area_id === area_id, '占用车位不能跨场移动', 409)
+      check(old.status !== 1 || old.space_no === data.space_no, '占用车位不能修改编号', 409)
       db.update('parking_space', old.id, data)
       refresh(db, old.area_id)
       ids.push(old.id)

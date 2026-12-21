@@ -70,8 +70,8 @@
           <el-table-column prop="spaceNo" label="车位" width="80" />
           <el-table-column prop="areaName" label="停车场" width="90" />
           <el-table-column prop="inTime" label="入场时间" />
-          <el-table-column label="时长" width="100">
-            <template #default="{ row }">{{ formatDuration(row.durationMinutes) }}</template>
+          <el-table-column label="时长" min-width="145">
+            <template #default="{ row }">{{ formatDuration(row.durationSeconds) }}</template>
           </el-table-column>
           <el-table-column label="月卡" width="70">
             <template #default="{ row }">
@@ -98,6 +98,7 @@
 </template>
 
 <script setup>
+import { formatDuration } from '@/utils/duration'
 defineOptions({ name: 'ParkingIn' })
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -125,13 +126,6 @@ const rules = {
 const freeSpaces = computed(() =>
   spaces.value.filter((s) => s.status === 0 && (!form.areaId || s.areaId === form.areaId))
 )
-
-const formatDuration = (minutes) => {
-  if (minutes == null) return '-'
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return h > 0 ? `${h}小时${m}分` : `${m}分钟`
-}
 
 const load = async () => {
   tableLoading.value = true

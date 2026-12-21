@@ -79,12 +79,12 @@
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑车位' : '新增车位'" width="460px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="停车场" prop="areaId">
-          <el-select v-model="form.areaId" style="width: 100%">
+          <el-select v-model="form.areaId" :disabled="occupied" style="width: 100%">
             <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="车位编号" prop="spaceNo">
-          <el-input v-model="form.spaceNo" placeholder="如：A-101" />
+          <el-input v-model="form.spaceNo" :disabled="occupied" placeholder="如：A-101" />
         </el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.type" style="width: 100%">
@@ -191,12 +191,15 @@ const load = async () => {
   }
 }
 
+const occupied = ref(false)
 const openCreate = () => {
+  occupied.value = false
   Object.assign(form, { id: null, areaId: null, spaceNo: '', type: 0, remark: '' })
   dialogVisible.value = true
 }
 
 const openEdit = (row) => {
+  occupied.value = row.status === 1
   Object.assign(form, { id: row.id, areaId: row.areaId, spaceNo: row.spaceNo, type: row.type, remark: row.remark })
   dialogVisible.value = true
 }

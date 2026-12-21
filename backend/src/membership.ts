@@ -35,9 +35,14 @@ function issue(ctx: Context) {
   const old = p.id ? entity(db, 'membership_card', p.id) : null
   const area_id = old ? old.area_id : b.areaId == null || b.areaId === '' ? null : id(b.areaId)
   access(user, area_id)
-  if (area_id) entity(db, 'parking_area', area_id)
+  if (area_id) check(entity(db, 'parking_area', area_id).status === 1, '停车场已停用，无法办理或续费', 409)
   check(old?.status !== 2, '已退订月卡不能续费', 409)
   if (old) check(b.expectedEndTime === old.end_time, '月卡到期时间已变化，请刷新后核对续费记录', 409)
+  check(
+    cents(b.expectedPrice) === pkg.price && int(b.expectedDurationDays, 1, 36500) === pkg.duration_days,
+    '套餐价格或天数已变化，请刷新后重新确认',
+    409,
+  )
   const plate_no = old ? old.plate_no : plate(b.plateNo)
   ctx.info = plate_no
   db.run(
@@ -54,9 +59,11 @@ function issue(ctx: Context) {
     '该车牌已有有效月卡，请续费',
     409,
   )
-  const base = old && old.end_time > now ? old.end_time : now
+  const active = old && old.end_time >= now
+  const start_time = active ? old.start_time : now
+  const base = active ? old.end_time : now
   const end_time = stamp(millis(base) + pkg.duration_days * 86400000)
-  const data = { package_id: pkg.id, end_time, status: 1 }
+  const data = { package_id: pkg.id, start_time, end_time, status: 1 }
   if (old) db.update('membership_card', old.id, data)
   const cardId =
     old?.id ??
@@ -64,7 +71,6 @@ function issue(ctx: Context) {
       ...data,
       area_id,
       plate_no,
-      start_time: now,
       owner_name: str(b.ownerName, 50),
       owner_phone: str(b.ownerPhone, 32),
     })
@@ -79,7 +85,7 @@ function issue(ctx: Context) {
     plate_no,
     area_id,
     end_time,
-    startTime: old?.start_time || now,
+    start_time,
     amount: pkg.price,
     orderNo: payment.order_no,
   }

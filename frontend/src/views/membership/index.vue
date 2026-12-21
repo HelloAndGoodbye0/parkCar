@@ -56,12 +56,12 @@
           </el-form-item>
           <el-form-item label="选择套餐">
             <el-select v-model="cardForm.packageId" style="width: 100%">
-              <el-option v-for="p in enabledPackages" :key="p.id" :label="`${p.name} ¥${p.price}`" :value="p.id" />
+              <el-option v-for="p in enabledPackages" :key="p.id" :label="`${p.name} ${p.durationDays}天 ¥${p.price}`" :value="p.id" />
             </el-select>
           </el-form-item>
           <el-form-item label="所属停车场">
             <el-select v-model="cardForm.areaId" style="width: 100%" placeholder="选择停车场" clearable>
-              <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+              <el-option v-for="a in activeAreas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
             <div class="form-tip">月卡仅在该停车场有效<span v-if="userStore.isAdmin">；不选表示全场通用</span></div>
           </el-form-item>
@@ -117,6 +117,7 @@
                 v-if="row.status === 1 || row.status === 0"
                 link
                 type="primary"
+                :disabled="!canRenew(row)"
                 @click="onRenewCard(row)"
               >
                 续费
@@ -231,6 +232,8 @@ const userStore = useUserStore()
 const packages = ref([])
 const packageLoading = ref(false)
 const areas = ref([])
+const activeAreas = computed(() => areas.value.filter(a => a.status === 1))
+const canRenew = row => row.areaId == null || activeAreas.value.some(a => a.id === row.areaId)
 
 // 套餐是否当前可办理（上架且在活动时间内）
 const parseTime = (s) => (s ? new Date(s.replace(/-/g, '/')).getTime() : null)
@@ -266,8 +269,8 @@ const loadPackages = async () => {
 const loadAreas = async () => {
   areas.value = await getAreas()
   // 收费员仅负责一个停车场时默认选中，减少操作
-  if (areas.value.length === 1 && !cardForm.areaId) {
-    cardForm.areaId = areas.value[0].id
+  if (activeAreas.value.length === 1 && !cardForm.areaId) {
+    cardForm.areaId = activeAreas.value[0].id
   }
 }
 
@@ -292,7 +295,17 @@ const queryCard = async () => {
   if (cardForm.plateNo.trim() === plate) existingCard.value = card
 }
 
+const packageTerms = id => {
+  const pkg = enabledPackages.value.find(p => p.id === id)
+  if (!pkg) {
+    ElMessage.warning('套餐不可用，请刷新后重新选择')
+    return null
+  }
+  return { packageId: id, expectedPrice: pkg.price, expectedDurationDays: pkg.durationDays }
+}
+
 const onCreateCard = async () => {
+  if (cardSaving.value) return
   if (!cardForm.plateNo.trim()) {
     ElMessage.warning('请输入车牌号')
     return
@@ -310,11 +323,13 @@ const onCreateCard = async () => {
     ElMessage.warning('请选择负责的停车场')
     return
   }
+  const terms = packageTerms(cardForm.packageId)
+  if (!terms) return
   cardSaving.value = true
   try {
     const data = await createCard({
       plateNo: cardForm.plateNo,
-      packageId: cardForm.packageId,
+      ...terms,
       ownerName: cardForm.ownerName,
       ownerPhone: cardForm.ownerPhone,
       areaId: cardForm.areaId
@@ -324,7 +339,7 @@ const onCreateCard = async () => {
     cardForm.ownerName = ''
     cardForm.ownerPhone = ''
     cardForm.packageId = null
-    cardForm.areaId = areas.value.length === 1 ? areas.value[0].id : null
+    cardForm.areaId = activeAreas.value.length === 1 ? activeAreas.value[0].id : null
     existingCard.value = null
     loadCards()
   } finally {
@@ -338,6 +353,10 @@ const renewRow = ref(null)
 const renewForm = reactive({ packageId: null })
 
 const onRenewCard = (row) => {
+  if (!canRenew(row)) {
+    ElMessage.warning('该月卡所属停车场不可用，无法续费')
+    return
+  }
   if (!enabledPackages.value.length) {
     ElMessage.warning('请先创建并启用套餐')
     return
@@ -353,10 +372,12 @@ const onConfirmRenew = async () => {
     ElMessage.warning('请选择续费套餐')
     return
   }
+  const terms = packageTerms(renewForm.packageId)
+  if (!terms) return
   renewSaving.value = true
   try {
     const data = await renewCard(renewRow.value.id, {
-      packageId: renewForm.packageId,
+      ...terms,
       expectedEndTime: renewRow.value.endTime
     })
     ElMessage.success(`续费成功，新到期时间：${data.endTime}`)
