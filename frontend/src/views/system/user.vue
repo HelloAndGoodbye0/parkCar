@@ -179,9 +179,7 @@ const openDialog = (row) => {
   if (row) {
     Object.assign(form, {
       id: row.id, username: row.username, password: '', realName: row.realName,
-      phone: row.phone, roleIds: row.roles.includes('ADMIN')
-        ? roles.value.filter((r) => r.code === 'ADMIN').map((r) => r.id)
-        : roles.value.filter((r) => r.code === 'OPERATOR').map((r) => r.id),
+      phone: row.phone, roleIds: roles.value.filter((r) => row.roles.includes(r.code)).map((r) => r.id),
       areaIds: row.areaIds || []
     })
   } else {

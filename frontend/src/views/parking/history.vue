@@ -65,13 +65,13 @@
 
     <el-pagination
       v-model:current-page="query.page"
-      :page-size="query.size"
+      v-model:page-size="query.size"
       :total="total"
       layout="total, prev, pager, next, sizes"
       :page-sizes="[10, 20, 50]"
       style="margin-top: 12px; justify-content: flex-end"
       @current-change="load"
-      @size-change="load"
+      @size-change="handleSizeChange"
     />
   </el-card>
 </template>
@@ -111,6 +111,11 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+const handleSizeChange = () => {
+  query.page = 1
+  return load()
 }
 
 const reset = () => {

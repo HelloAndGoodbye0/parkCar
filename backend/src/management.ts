@@ -42,7 +42,8 @@ function overview({ db, user, q }: Context) {
   type Totals = Record<(typeof keys)[number], number>
   const byArea = db.all<Totals & { area_id: number; area_name: string }>(
     `SELECT a.id area_id,a.name area_name,count(*) total,
-    sum(s.status=0) free,sum(s.status=1) occupied,sum(s.status=2) disabled,sum(s.status=3) maintaining
+    sum(s.status=0 AND a.status=1) free,sum(s.status=1) occupied,
+    sum(s.status=2 OR (s.status=0 AND a.status=0)) disabled,sum(s.status=3) maintaining
     FROM parking_space s JOIN parking_area a ON s.area_id=a.id
     WHERE s.deleted=0 AND a.deleted=0 AND ${scope(user, 'a.id')} AND (? IS NULL OR a.id=?)
     GROUP BY a.id ORDER BY a.sort,a.id`,
@@ -153,11 +154,15 @@ export function management({ get, write }: Routes) {
   )
   write('POST', '/areas', space, '新增停车场', saveArea)
   write('PUT', '/areas/:id', space, '修改停车场', saveArea)
-  write('DELETE', '/areas/:id', space, '删除停车场', ({ db, p }) => {
+  write('DELETE', '/areas/:id', space, '删除停车场', ({ db, p, now }) => {
     const area = entity(db, 'parking_area', p.id)
     check(!db.one('SELECT 1 FROM parking_space WHERE area_id=? AND deleted=0', area.id), '请先移除车位', 409)
     check(
-      !db.one('SELECT 1 FROM membership_card WHERE area_id=? AND status=1 AND deleted=0', area.id),
+      !db.one(
+        'SELECT 1 FROM membership_card WHERE area_id=? AND status=1 AND deleted=0 AND end_time>=?',
+        area.id,
+        now,
+      ),
       '停车场仍有关联月卡',
       409,
     )

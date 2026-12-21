@@ -40,7 +40,19 @@ export function openStore(file = defaultFile, init: (store: Store) => void = see
       if (!version) {
         db.exec(readFileSync(new URL('schema.sql', import.meta.url), 'utf8'))
         init(store)
-      } else if (version !== 1) throw new Error('Unsupported database version: ' + version)
+      }
+
+      // Fresh databases and legacy MySQL imports start with the same v1 schema.
+      if (!version || version === 1) {
+        db.exec(`
+          ALTER TABLE parking_record ADD COLUMN space_no TEXT;
+          ALTER TABLE parking_record ADD COLUMN area_name TEXT;
+          UPDATE parking_record SET
+            space_no=(SELECT space_no FROM parking_space WHERE id=parking_record.space_id),
+            area_name=(SELECT name FROM parking_area WHERE id=parking_record.area_id);
+          PRAGMA user_version=2;
+        `)
+      } else if (version !== 2) throw new Error('Unsupported database version: ' + version)
     })
     return store
   } catch (e) {

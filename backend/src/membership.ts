@@ -37,6 +37,7 @@ function issue(ctx: Context) {
   access(user, area_id)
   if (area_id) entity(db, 'parking_area', area_id)
   check(old?.status !== 2, '已退订月卡不能续费', 409)
+  if (old) check(b.expectedEndTime === old.end_time, '月卡到期时间已变化，请刷新后核对续费记录', 409)
   const plate_no = old ? old.plate_no : plate(b.plateNo)
   ctx.info = plate_no
   db.run(

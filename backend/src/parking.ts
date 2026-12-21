@@ -18,7 +18,8 @@ function enter({ db, b, user, now }: Context) {
   const plate_no = plate(b.plateNo),
     area_id = id(b.areaId)
   access(user, area_id)
-  check(entity(db, 'parking_area', area_id).status === 1, '停车场已停用', 409)
+  const area = entity(db, 'parking_area', area_id)
+  check(area.status === 1, '停车场已停用', 409)
   check(
     !db.one('SELECT id FROM blacklist WHERE deleted=0 AND status=1 AND plate_no=?', plate_no),
     '黑名单车辆禁止入场',
@@ -47,6 +48,8 @@ function enter({ db, b, user, now }: Context) {
     area_id,
     plate_no,
     space_id: space.id,
+    space_no: space.space_no,
+    area_name: area.name,
     in_time: now,
     operator_in: user.id,
     remark: str(b.remark),
@@ -70,11 +73,10 @@ function records(ctx: Context, current: boolean) {
   const [where, args] = filters(ctx.q, { plateNo: 'r.plate_no', areaId: 'r.area_id' }, 'r.in_time')
   const data = page<ParkingRecord & { durationMinutes?: number }>(
     ctx,
-    `parking_record r LEFT JOIN parking_space s ON r.space_id=s.id
-    LEFT JOIN parking_area a ON r.area_id=a.id`,
+    'parking_record r',
     `r.deleted=0 AND r.status=? AND ${scope(ctx.user, 'r.area_id')} AND ${where}`,
     [current ? 0 : 1, ...args],
-    'r.*,s.space_no,a.name area_name',
+    'r.*',
     'r.id DESC',
   )
   for (const row of data.records) row.durationMinutes = duration(row, ctx.now)

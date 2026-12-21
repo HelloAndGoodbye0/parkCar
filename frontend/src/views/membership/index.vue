@@ -342,19 +342,23 @@ const onRenewCard = (row) => {
     ElMessage.warning('请先创建并启用套餐')
     return
   }
-  renewRow.value = row
+  renewRow.value = { ...row }
   renewForm.packageId = null
   renewVisible.value = true
 }
 
 const onConfirmRenew = async () => {
+  if (renewSaving.value) return
   if (!renewForm.packageId) {
     ElMessage.warning('请选择续费套餐')
     return
   }
   renewSaving.value = true
   try {
-    const data = await renewCard(renewRow.value.id, { packageId: renewForm.packageId })
+    const data = await renewCard(renewRow.value.id, {
+      packageId: renewForm.packageId,
+      expectedEndTime: renewRow.value.endTime
+    })
     ElMessage.success(`续费成功，新到期时间：${data.endTime}`)
     renewVisible.value = false
     if (existingCard.value?.id === renewRow.value.id) existingCard.value.endTime = data.endTime

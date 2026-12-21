@@ -79,7 +79,7 @@ export interface ParkingRecord {
 export interface Tables {
   sys_user: Account
   sys_role: { id: number; code: string }
-  parking_area: { id: number; status: number }
+  parking_area: { id: number; status: number; name: string }
   parking_space: { id: number; status: number; area_id: number; space_no: string }
   billing_rule: Pricing & { id: number; name: string; is_default: number; version: number }
   membership_package: { id: number; name: string; duration_days: number; price: number }

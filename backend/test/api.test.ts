@@ -98,7 +98,12 @@ test('package renewal, expiration, membership exit and blacklist', async (t) => 
   await api('DELETE', '/blacklist/' + ban.id)
   const card = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
   await api('POST', '/membership/cards', { ...vehicle, packageId: 1 }, 409)
-  const renewed = await api('POST', '/membership/cards/' + card.cardId + '/renew', { packageId: 1 })
+  const path = '/membership/cards/' + card.cardId + '/renew'
+  const request = { packageId: 1, expectedEndTime: card.endTime }
+  const renewed = await api('POST', path, request)
+  await api('POST', path, request, 409)
+  assert.equal((await api('GET', '/orders')).total, 2)
+  assert.equal((await api('GET', '/membership/cards')).records[0].endTime, renewed.endTime)
   assert.equal(millis(renewed.endTime) - millis(card.endTime), 30 * 86400000)
   const { recordId } = await api('POST', '/records/in', vehicle)
   assert.equal((await api('POST', '/records/out/preview', vehicle)).memberFree, true)
@@ -113,6 +118,34 @@ test('package renewal, expiration, membership exit and blacklist', async (t) => 
   const next = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
   await api('DELETE', '/membership/cards/' + next.cardId)
   await api('POST', '/membership/cards/' + next.cardId + '/renew', { packageId: 1 }, 409)
+})
+test('disabled areas retain capacity but have no available spaces', async (t) => {
+  const { api } = await fixture(t)
+  await api('PUT', '/areas/1', { name: '停用区', status: 0 })
+  const stats = await api('GET', '/spaces/overview')
+  assert.equal(stats.total, 60)
+  assert.equal(stats.free, 40)
+  assert.equal(stats.disabled, 20)
+})
+test('only unexpired memberships block area deletion', async (t) => {
+  const { api, db } = await fixture(t)
+  const { id } = await api('POST', '/areas', { name: '临时区' })
+  await api('POST', '/membership/cards', { ...vehicle, areaId: id, packageId: 1 })
+  await api('DELETE', '/areas/' + id, undefined, 409)
+  db.run("UPDATE membership_card SET end_time='2020-01-01 00:00:00' WHERE area_id=?", id)
+  await api('DELETE', '/areas/' + id)
+})
+test('completed records retain entry names after a space move and area rename', async (t) => {
+  const { api } = await fixture(t)
+  const entry = await api('POST', '/records/in', vehicle)
+  await api('POST', '/records/out/settle', {
+    recordId: entry.recordId, expectedAmount: 0, expectedMemberFree: false, payType: 1,
+  })
+  await api('PUT', '/spaces/' + entry.spaceId, { areaId: 2, spaceNo: 'B-NEW' })
+  await api('PUT', '/areas/1', { name: '新区' })
+  const record = (await api('GET', '/records')).records[0]
+  assert.equal(record.areaName, 'A区')
+  assert.equal(record.spaceNo, entry.spaceNo)
 })
 test('area status, custom rules, atomic batch creation and soft deletion', async (t) => {
   const { api } = await fixture(t)
@@ -175,6 +208,39 @@ test('parallel API calls cannot allocate one plate twice, CSV and anonymous rout
   assert.match(String(csv.headers['content-type']), /^text\/csv/)
   assert.match(csv.body, /日期,订单数,营收/)
   assert.equal((await app.inject({ url: '/health' })).statusCode, 200)
+})
+
+test('v1 upgrade backfills existing parking records exactly once', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'parkcar-upgrade-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'old.sqlite')
+  const old = new DatabaseSync(file)
+  try {
+    old.exec(readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8'))
+    old.exec(`
+      INSERT INTO parking_area(id,name) VALUES(1,'原区');
+      INSERT INTO parking_space(id,area_id,space_no) VALUES(1,1,'A1');
+      INSERT INTO parking_record(plate_no,area_id,space_id,in_time) VALUES('TEST',1,1,'2026-01-01 00:00:00');
+    `)
+  } finally {
+    old.close()
+  }
+  for (let i = 0; i < 2; i++) {
+    const app = createApp({ file })
+    try {
+      assert.equal(app.store.one('PRAGMA user_version')?.user_version, 2)
+      const record = app.store.one('SELECT * FROM parking_record')
+      assert.equal(record?.space_no, 'A1')
+      assert.equal(record?.area_name, '原区')
+      app.store.run("UPDATE parking_area SET name='新区'")
+    } finally {
+      await app.close()
+    }
+  }
 })
 
 test('SQLite file preserves sessions and orders across restarts and does not reseed', async (t) => {
