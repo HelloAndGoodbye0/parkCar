@@ -1,0 +1,116 @@
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { randomBytes, createHash } from 'node:crypto'
+import { openStore, publicData, stamp } from './db.js'
+import { check, str, profile } from './common.js'
+import { management } from './management.js'
+import { parking } from './parking.js'
+import { membership } from './membership.js'
+import { reports } from './reports.js'
+
+const digest = (token) => createHash('sha256').update(token).digest('hex')
+export function createApp({ file, logger = false } = {}) {
+  const db = openStore(file)
+  const app = Fastify({ logger, bodyLimit: 256 * 1024 })
+  app.decorate('store', db)
+  app.addHook('onClose', async () => db.close())
+  app.setErrorHandler((error, req, reply) => {
+    const conflict = error.message.includes('UNIQUE constraint failed')
+    const code = conflict ? 409 : error.statusCode || 500
+    if (code >= 500) req.log.error(error)
+    reply
+      .code(code)
+      .send({
+        code,
+        message: conflict ? '记录重复，请刷新后重试' : code >= 500 ? '服务器内部错误' : error.message,
+        data: null,
+      })
+  })
+  const ok = (data) => ({ code: 0, message: '成功', data: publicData(data ?? null) })
+  app.get('/health', () => ok(db.one('SELECT 1 AS ready')))
+  function log(req, user, module, action, content) {
+    db.insert('operation_log', {
+      user_id: user.id,
+      username: user.username,
+      module,
+      action,
+      content,
+      ip: req.ip,
+    })
+  }
+  app.post('/api/auth/login', async (req) => {
+    const { username, password } = req.body || {}
+    const row = db.one(
+      'SELECT * FROM sys_user WHERE username=? AND deleted=0 AND status=1',
+      str(username, 50, true),
+    )
+    check(
+      row &&
+        typeof password === 'string' &&
+        Buffer.byteLength(password) <= 72 &&
+        (await bcrypt.compare(password, row.password)),
+      '用户名或密码错误',
+      401,
+    )
+    const token = randomBytes(32).toString('hex')
+    return db.transaction(() => {
+      const current = db.one(
+        'SELECT * FROM sys_user WHERE id=? AND password=? AND deleted=0 AND status=1',
+        row.id,
+        row.password,
+      )
+      check(current, '账号状态已变化', 401)
+      db.run('DELETE FROM session WHERE expires<=?', Date.now())
+      db.insert('session', { digest: digest(token), user_id: row.id, expires: Date.now() + 86400000 })
+      log(req, current, '认证', '登录', '登录成功')
+      return ok({ token, user: profile(db, current) })
+    })
+  })
+
+  // Mutations authenticate and audit inside the same SQLite write transaction.
+  function route(method, url, handler, admin = true, audit = null) {
+    app.route({
+      method,
+      url: '/api' + url,
+      handler: async (req, reply) => {
+        const execute = () => {
+          const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1]
+          const row =
+            token &&
+            db.one(
+              'SELECT u.* FROM session s JOIN sys_user u ON u.id=s.user_id WHERE digest=? AND expires>? AND u.status=1 AND u.deleted=0',
+              digest(token),
+              Date.now(),
+            )
+          check(row, '请重新登录', 401)
+          const user = profile(db, row)
+          check(user.admin || (!admin && user.roles.includes('OPERATOR')), '无权执行此操作', 403)
+          const b = req.body ?? {}
+          check(typeof b === 'object' && !Array.isArray(b))
+          const ctx = { user, db, b, q: req.query, p: req.params, now: stamp(), reply }
+          const data = handler(ctx)
+          if (audit)
+            log(
+              req,
+              user,
+              ...audit,
+              [
+                ctx.info || b.plateNo || b.name || b.username || b.spaceNo || '',
+                req.params.id || b.recordId || data?.id || '',
+              ]
+                .join(' ')
+                .trim(),
+            )
+          return reply.getHeader('content-type') ? data : ok(data)
+        }
+        return method === 'GET' ? execute() : db.transaction(execute)
+      },
+    })
+  }
+  const get = (url, handler, admin = false) => route('GET', url, handler, admin)
+  const write = (method, url, module, action, handler, admin = true) =>
+    route(method, url, handler, admin, [module, action])
+  get('/auth/me', ({ user }) => user)
+  for (const register of [management, parking, membership, reports]) register({ get, write })
+  return app
+}

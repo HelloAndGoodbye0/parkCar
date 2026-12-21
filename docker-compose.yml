@@ -1,58 +1,28 @@
 name: parkcar
-
 services:
-  mysql:
-    image: mysql:8.4
-    container_name: parkcar-mysql
-    restart: unless-stopped
-    environment:
-      TZ: Asia/Shanghai
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: park_car
-    command:
-      - --character-set-server=utf8mb4
-      - --collation-server=utf8mb4_general_ci
-      - --default-time-zone=+08:00
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql-data:/var/lib/mysql
-      # 首次启动自动执行 sql/init.sql + seed.sql
-      - ./sql:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-
   backend:
-    build:
-      context: ./backend
-    image: parkcar-backend:1.0.0
-    container_name: parkcar-backend
+    build: ./backend
+    image: parkcar-backend:2.0.0
     restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
     environment:
-      TZ: Asia/Shanghai
-      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/park_car?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: root
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-123456}
+    volumes:
+      - ./backend/data:/app/data
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
 
   frontend:
-    build:
-      context: ./frontend
-    image: parkcar-frontend:1.0.0
-    container_name: parkcar-frontend
+    build: ./frontend
+    image: parkcar-frontend:2.0.0
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
-      - "80:80"
-
-volumes:
-  mysql-data:
+      - "127.0.0.1:80:80"

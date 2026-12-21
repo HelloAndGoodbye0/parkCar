@@ -46,7 +46,7 @@
         </template>
         <el-form label-width="80px">
           <el-form-item label="车牌号">
-            <el-input v-model="cardForm.plateNo" placeholder="如：京B88888" @blur="queryCard" />
+            <el-input v-model="cardForm.plateNo" @input="existingCard = null" placeholder="如：京B88888" @blur="queryCard" />
           </el-form-item>
           <el-form-item label="车主姓名">
             <el-input v-model="cardForm.ownerName" />
@@ -287,8 +287,9 @@ const queryCard = async () => {
     existingCard.value = null
     return
   }
-  const card = await getCardByPlate(cardForm.plateNo.trim())
-  existingCard.value = card
+  const plate = cardForm.plateNo.trim()
+  const card = await getCardByPlate(plate)
+  if (cardForm.plateNo.trim() === plate) existingCard.value = card
 }
 
 const onCreateCard = async () => {
@@ -298,6 +299,11 @@ const onCreateCard = async () => {
   }
   if (!cardForm.packageId) {
     ElMessage.warning('请选择套餐')
+    return
+  }
+  if (existingCard.value) {
+    onRenewCard(existingCard.value)
+    renewForm.packageId = cardForm.packageId
     return
   }
   if (!userStore.isAdmin && !cardForm.areaId) {
@@ -351,6 +357,7 @@ const onConfirmRenew = async () => {
     const data = await renewCard(renewRow.value.id, { packageId: renewForm.packageId })
     ElMessage.success(`续费成功，新到期时间：${data.endTime}`)
     renewVisible.value = false
+    if (existingCard.value?.id === renewRow.value.id) existingCard.value.endTime = data.endTime
     loadCards()
   } finally {
     renewSaving.value = false

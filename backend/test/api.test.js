@@ -1,0 +1,205 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createApp } from '../src/app.js'
+import { calculate } from '../src/billing.js'
+import { stamp, millis } from '../src/db.js'
+
+async function fixture(t) {
+  const app = createApp({ file: ':memory:' })
+  t.after(() => app.close())
+  function client(token) {
+    return async (method, path, payload, code = 200) => {
+      const res = await app.inject({
+        method,
+        url: '/api' + path,
+        payload,
+        headers: token ? { authorization: 'Bearer ' + token } : {},
+      })
+      assert.equal(res.statusCode, code, method + ' ' + path + ' ' + res.body)
+      assert.equal(res.json().code, code === 200 ? 0 : code)
+      return res.json().data
+    }
+  }
+  const login = async (username) =>
+    client(
+      (
+        await client()('POST', '/auth/login', {
+          username,
+          password: username === 'admin' ? process.env.ADMIN_PASSWORD || '123456' : '123456',
+        })
+      ).token,
+    )
+  await client()('GET', '/areas', undefined, 401)
+  return { app, api: await login('admin'), login, db: app.store }
+}
+const vehicle = { plateNo: '京A12345', areaId: 1 }
+test('duplicate arrivals, amount confirmation, transaction rollback, release and duplicate settlement', async (t) => {
+  const { api, db } = await fixture(t)
+  const entered = await api('POST', '/records/in', vehicle)
+  await api('POST', '/records/in', vehicle, 409)
+  await api('POST', '/records/in', { plateNo: 'B', areaId: 1, spaceId: entered.spaceId }, 409)
+  await api('PUT', '/spaces/' + entered.spaceId + '/status', { status: 0 }, 409)
+  db.run("UPDATE parking_record SET in_time=datetime(in_time,'-30 minutes')")
+  const preview = await api('POST', '/records/out/preview', vehicle)
+  assert.ok(preview.amount >= 5)
+  const body = {
+    recordId: entered.recordId,
+    payType: 2,
+    expectedMemberFree: false,
+    expectedAmount: preview.amount,
+    discount: 0.25,
+  }
+  await api('POST', '/records/out/settle', { ...body, expectedAmount: 0 }, 409)
+  await api('POST', '/records/out/settle', { ...body, discount: 0.005 }, 400)
+  db.run('UPDATE parking_space SET status=3 WHERE id=?', entered.spaceId)
+  await api('POST', '/records/out/settle', body, 409)
+  assert.equal(db.one('SELECT count(*) n FROM billing_order').n, 0)
+  db.run('UPDATE parking_space SET status=1 WHERE id=?', entered.spaceId)
+  const done = await api('POST', '/records/out/settle', body)
+  assert.equal(done.paidAmount, preview.amount - 0.25)
+  await api('POST', '/records/out/settle', body, 409)
+  await api('POST', '/records/' + entered.recordId + '/manual-out', {}, 409)
+  assert.equal((await api('GET', '/orders/' + done.orderNo)).payments[0].amount, done.paidAmount)
+  assert.equal((await api('GET', '/reports/revenue')).byPayType.wechat, done.paidAmount)
+  assert.equal((await api('GET', '/spaces/overview')).free, 60)
+  const next = await api('POST', '/records/in', vehicle)
+  await api('POST', '/records/' + next.recordId + '/manual-out', {})
+  assert.equal((await api('GET', '/records/current')).total, 0)
+})
+test('operator area scope, user roles, disabled users and revocation', async (t) => {
+  const { api, login } = await fixture(t)
+  const { id } = await api('POST', '/users', {
+    username: 'cashier',
+    password: '123456',
+    roleIds: [2],
+    areaIds: [1],
+  })
+  const op = await login('cashier')
+  assert.equal((await op('GET', '/areas')).length, 1)
+  assert.equal((await op('GET', '/spaces/overview')).total, 20)
+  await op('GET', '/users', undefined, 403)
+  await op('GET', '/reports/traffic', undefined, 403)
+  await op('POST', '/membership/cards', { plateNo: 'X', packageId: 1 }, 403)
+  await op('POST', '/records/in', { ...vehicle, areaId: 2 }, 403)
+  const other = await api('POST', '/records/in', { ...vehicle, areaId: 2 })
+  await op('POST', '/records/' + other.recordId + '/manual-out', {}, 403)
+  assert.equal((await op('GET', '/records/current')).total, 0)
+  assert.ok(!(await api('GET', '/users')).records.some((u) => 'password' in u))
+  await api('PUT', '/users/' + id + '/status', { status: 0 })
+  await op('GET', '/auth/me', undefined, 401)
+})
+test('package renewal, expiration, membership exit and blacklist', async (t) => {
+  const { api, db } = await fixture(t)
+  const ban = await api('POST', '/blacklist', vehicle)
+  await api('POST', '/records/in', vehicle, 409)
+  await api('DELETE', '/blacklist/' + ban.id)
+  const card = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
+  await api('POST', '/membership/cards', { ...vehicle, packageId: 1 }, 409)
+  const renewed = await api('POST', '/membership/cards/' + card.cardId + '/renew', { packageId: 1 })
+  assert.equal(millis(renewed.endTime) - millis(card.endTime), 30 * 86400000)
+  const { recordId } = await api('POST', '/records/in', vehicle)
+  assert.equal((await api('POST', '/records/out/preview', vehicle)).memberFree, true)
+  const result = await api('POST', '/records/out/settle', {
+    recordId,
+    expectedAmount: 0,
+    expectedMemberFree: true,
+  })
+  assert.equal(result.payType, 4)
+  db.run("UPDATE membership_card SET end_time='2020-01-01 00:00:00'")
+  assert.equal((await api('GET', '/membership/cards?status=0')).records[0].status, 0)
+  const next = await api('POST', '/membership/cards', { ...vehicle, packageId: 1 })
+  await api('DELETE', '/membership/cards/' + next.cardId)
+  await api('POST', '/membership/cards/' + next.cardId + '/renew', { packageId: 1 }, 409)
+})
+test('area status, custom rules, atomic batch creation and soft deletion', async (t) => {
+  const { api } = await fixture(t)
+  const rule = await api('POST', '/billing-rules', { name: '按次', ruleType: 1, firstHourFee: 3.25 })
+  const area = { name: 'D', billingRuleId: rule.id, status: 0 }
+  const { id } = await api('POST', '/areas', area)
+  await api('POST', '/spaces/batch', { areaId: id, spaceNos: ['D1', 'D1'] }, 409)
+  assert.equal((await api('GET', '/spaces?areaId=' + id)).total, 0)
+  await api('POST', '/spaces/batch', { areaId: id, spaceNos: ['D1', 'D2'] })
+  await api('POST', '/records/in', { ...vehicle, areaId: id }, 409)
+  await api('PUT', '/areas/' + id, { ...area, status: 1 })
+  assert.equal((await api('GET', '/billing-rules/active?areaId=' + id)).firstHourFee, 3.25)
+  await api('DELETE', '/billing-rules/' + rule.id, undefined, 409)
+  await api('POST', '/billing-rules/' + rule.id + '/default')
+  const space = (await api('GET', '/spaces?areaId=' + id)).records[0]
+  await api('DELETE', '/spaces/' + space.id)
+  await api('POST', '/spaces', { spaceNo: space.spaceNo, areaId: id })
+})
+test('second precision, caps, midnight and night overlap', () => {
+  const rule = { free_minutes: 15, first_hour_fee: 500, hourly_fee: 300, max_daily_fee: 1000 }
+  const fee = (seconds, start = '2026-01-01 10:00:00') =>
+    calculate(start, stamp(millis(start) + seconds * 1000), rule, false).amount
+  for (const [s, n] of [
+    [900, 0],
+    [901, 500],
+    [4500, 500],
+    [4501, 800],
+    [10800, 1000],
+  ])
+    assert.equal(fee(s), n)
+  assert.equal(fee(901, '2026-01-01 23:59:30'), 500)
+  Object.assign(rule, { night_start: '22:00:00', night_end: '06:00:00', night_fee: 900 })
+  assert.equal(fee(7200, '2026-01-01 23:00:00'), 900)
+  assert.equal(fee(3600, '2026-01-01 05:00:00'), 900)
+  assert.equal(fee(86400, '2026-01-01 23:00:00'), 2800)
+})
+
+test('parallel API calls cannot allocate one plate twice, CSV and anonymous routes', async (t) => {
+  const { app, db } = await fixture(t)
+  const login = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username: 'admin', password: process.env.ADMIN_PASSWORD || '123456' },
+  })
+  const headers = { authorization: 'Bearer ' + login.json().data.token }
+  const post = (url, payload) => app.inject({ method: 'POST', url: '/api' + url, payload, headers })
+  const arrivals = await Promise.all([post('/records/in', vehicle), post('/records/in', vehicle)])
+  assert.deepEqual(arrivals.map((r) => r.statusCode).sort(), [200, 409])
+  const recordId = arrivals.find((r) => r.statusCode === 200).json().data.recordId
+  const settle = { recordId, expectedMemberFree: false, expectedAmount: 0, payType: 1 }
+  const exits = await Promise.all([
+    post('/records/out/settle', settle),
+    post('/records/' + recordId + '/manual-out', {}),
+  ])
+  assert.deepEqual(exits.map((r) => r.statusCode).sort(), [200, 409])
+  assert.equal(db.one('SELECT count(*) count FROM parking_space WHERE status=1').count, 0)
+  const csv = await app.inject({ url: '/api/reports/revenue/export', headers })
+  assert.equal(csv.statusCode, 200)
+  assert.match(csv.headers['content-type'], /^text\/csv/)
+  assert.match(csv.body, /日期,订单数,营收/)
+  assert.equal((await app.inject({ url: '/health' })).statusCode, 200)
+})
+
+test('SQLite file preserves sessions and orders across restarts and does not reseed', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'parkcar-test-'))
+  const file = join(dir, 'test.sqlite')
+  let app = createApp({ file })
+  t.after(async () => {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const login = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { username: 'admin', password: process.env.ADMIN_PASSWORD || '123456' },
+  })
+  const headers = { authorization: 'Bearer ' + login.json().data.token }
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/membership/cards',
+    payload: { ...vehicle, packageId: 1 },
+    headers,
+  })
+  assert.equal(response.statusCode, 200)
+  await app.close()
+  app = createApp({ file })
+  const result = await app.inject({ url: '/api/orders', headers })
+  assert.equal(result.json().data.records[0].paidAmount, 300)
+  assert.equal(app.store.one('SELECT count(*) n FROM parking_space').n, 60)
+})

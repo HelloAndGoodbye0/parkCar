@@ -18,3 +18,7 @@ Thumbs.db
 .env.*.local
 
 .local-dev/
+
+backend/data/
+*.sqlite
+*.sqlite-*
